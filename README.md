@@ -114,9 +114,10 @@ Icons are small embedded SVGs in `crates/uberconv-app/assets/icons/`.
 Converters don't implement format *pairs*; they declare **edges**
 (`from -> to`, with a cost and a lossy flag). The registry runs Dijkstra over
 those edges, so one new converter connects its formats to everything already
-reachable. `YAML -> CSV` isn't written anywhere: it's planned as
-`YAML -> JSON -> CSV`, with intermediate files in a temp dir and progress
-stitched into one bar.
+reachable. `YAML -> CSV` is written nowhere yet runs anyway, as
+`YAML -> JSON -> CSV`: the intermediate file lands in a temp dir that is
+cleaned up afterwards, and the steps' progress is stitched into one bar
+(`uberconv demo.yaml --to csv` prints `[YAML -> JSON -> CSV, lossy]`).
 
 * Lossy steps carry a penalty, so lossless routes win when one exists.
 * A step that changes media family (video -> GIF) is only allowed as one
