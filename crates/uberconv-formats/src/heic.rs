@@ -13,7 +13,7 @@ pub fn available() -> bool {
     }
     #[cfg(all(windows, not(heic_libheif)))]
     {
-        return wic::decoder_installed();
+        return crate::wic::decoder_installed("HEIC");
     }
     #[allow(unreachable_code)]
     false
@@ -40,7 +40,7 @@ pub fn decode(path: &Path) -> Result<image::RgbaImage> {
     }
     #[cfg(all(windows, not(heic_libheif)))]
     {
-        return wic::decode(path);
+        return crate::wic::decode("HEIC", path);
     }
     #[allow(unreachable_code)]
     {
@@ -225,97 +225,4 @@ mod libheif {
 
 // ─────────────────────── Windows Imaging Component ───────────────────────
 
-#[cfg(all(windows, not(heic_libheif)))]
-mod wic {
-    use std::path::Path;
-
-    use uberconv_core::{Error, Result};
-    use windows::{
-        core::HSTRING,
-        Win32::{
-            Foundation::GENERIC_READ,
-            Graphics::Imaging::{
-                CLSID_WICImagingFactory, GUID_ContainerFormatHeif, GUID_WICPixelFormat32bppRGBA,
-                IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut,
-                WICDecodeMetadataCacheOnLoad,
-            },
-            System::Com::{
-                CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-            },
-        },
-    };
-
-    fn wic_err(what: &str, e: windows::core::Error) -> Error {
-        Error::failed(format!(
-            "HEIC: {what} failed ({e}). Windows needs the “HEIF Image Extensions” (and, for HEVC files, the HEVC video extension) from the Microsoft Store."
-        ))
-    }
-
-    /// Is a HEIF decoder actually registered on this machine? Windows ships the
-    /// container but not the decoder: without the Store extension, asking for one
-    /// fails with WINCODEC_ERR_COMPONENTNOTFOUND, and every file we hand over
-    /// would fail the same way.
-    pub fn decoder_installed() -> bool {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let factory: IWICImagingFactory =
-                match CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) {
-                    Ok(f) => f,
-                    Err(_) => return false,
-                };
-            factory
-                .CreateDecoder(&GUID_ContainerFormatHeif, std::ptr::null())
-                .is_ok()
-        }
-    }
-
-    pub fn decode(path: &Path) -> Result<image::RgbaImage> {
-        // Worker threads aren't COM-initialised; S_FALSE (already done) is fine.
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-
-            let factory: IWICImagingFactory =
-                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
-                    .map_err(|e| wic_err("starting WIC", e))?;
-
-            let hpath = HSTRING::from(path.as_os_str());
-            let decoder = factory
-                .CreateDecoderFromFilename(
-                    &hpath,
-                    None,
-                    GENERIC_READ,
-                    WICDecodeMetadataCacheOnLoad,
-                )
-                .map_err(|e| wic_err("opening the file (unsupported HEIC variant?)", e))?;
-
-            let frame = decoder.GetFrame(0).map_err(|e| wic_err("reading frame 0", e))?;
-            let (mut w, mut h) = (0u32, 0u32);
-            frame
-                .GetSize(&mut w, &mut h)
-                .map_err(|e| wic_err("reading the size", e))?;
-
-            let converter = factory
-                .CreateFormatConverter()
-                .map_err(|e| wic_err("creating the pixel converter", e))?;
-            converter
-                .Initialize(
-                    &frame,
-                    &GUID_WICPixelFormat32bppRGBA,
-                    WICBitmapDitherTypeNone,
-                    None,
-                    0.0,
-                    WICBitmapPaletteTypeMedianCut,
-                )
-                .map_err(|e| wic_err("converting to RGBA", e))?;
-
-            let stride = w * 4;
-            let mut buf = vec![0u8; (stride * h) as usize];
-            converter
-                .CopyPixels(std::ptr::null(), stride, &mut buf)
-                .map_err(|e| wic_err("copying pixels", e))?;
-
-            image::RgbaImage::from_raw(w, h, buf)
-                .ok_or_else(|| Error::failed("HEIC: decoded buffer has the wrong size"))
-        }
-    }
-}
+// The codec itself lives in [`crate::wic`], shared with camera RAW.

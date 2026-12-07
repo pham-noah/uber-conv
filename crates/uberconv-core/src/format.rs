@@ -67,6 +67,9 @@ formats! {
     Avif     => ("AVIF",     Image, ["avif"]),
     // Input only: decoded through libheif (bundled) or Windows' own HEIF codec.
     Heic     => ("HEIC",     Image, ["heic", "heif"]),
+    // Input only, and one entry for the lot: every vendor RAW is "camera RAW" in
+    // the UI, and all of them decode through the same Windows codec.
+    Raw      => ("RAW",      Image, ["cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf", "pef", "srw", "3fr", "mef", "mos", "mrw", "x3f", "rwl", "raw"]),
     Svg      => ("SVG",      Image, ["svg"]),
     Mp3      => ("MP3",      Audio, ["mp3"]),
     Wav      => ("WAV",      Audio, ["wav"]),

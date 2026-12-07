@@ -519,6 +519,26 @@ fn streamed_json_yaml_matches_the_in_memory_path() {
 
 // ───────────────────────── HEIC (libheif / Windows WIC) ─────────────────────────
 
+/// RAW is read through this PC's Raw Image Extension. Where the extension is
+/// missing the conversion must fail with the install hint rather than "no route",
+/// because a dropped .cr2 is the first thing a photographer tries.
+#[test]
+fn camera_raw_is_input_only_and_explains_a_missing_codec() {
+    let r = default_registry();
+    let reachable = r.reachable_from(Format::Raw);
+    assert!(reachable.contains(&Format::Png), "RAW -> PNG: {reachable:?}");
+    assert!(!reachable.contains(&Format::Raw));
+
+    let dir = tempfile::tempdir().unwrap();
+    let fake = dir.path().join("photo.cr2");
+    fs::write(&fake, b"not really a raw file").unwrap();
+    let err = run(&r, &fake, Format::Png, Options::default()).unwrap_err();
+    // Either the extension is absent (the message names it) or it is present and
+    // rejects these bytes — both are clean errors, never a panic or an empty file.
+    assert!(err.contains("Raw Image Extension") || err.contains("RAW:"), "{err}");
+    assert!(!dir.path().join("photo.png").exists(), "no half-written output");
+}
+
 /// `example.heic` is libheif's own sample: an HEVC-coded 1280x854 photo. Decoding
 /// it exercises whichever backend this build has (bundled libheif, or the
 /// Windows HEIF codec via WIC), so the check is against another implementation.

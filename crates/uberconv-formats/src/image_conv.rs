@@ -119,6 +119,9 @@ pub(crate) fn decode(from: Format, path: &Path, ctx: &Context) -> Result<Dynamic
         // HEIC carries its rotation as container properties, which both decoders
         // apply themselves; no EXIF step needed.
         Format::Heic => DynamicImage::ImageRgba8(crate::heic::decode(path)?),
+        // RAW: the system codec demosaics, so the pixels are what Windows' own
+        // viewer shows. Orientation is baked in by the codec; no EXIF step.
+        Format::Raw => DynamicImage::ImageRgba8(crate::raw::decode(path)?),
         other => {
             let src = lookup(other)?;
             image::io::Reader::with_format(BufReader::new(File::open(path)?), src)
@@ -286,6 +289,12 @@ impl Converter for ImageConverter {
         // HEIC is input-only too (we can read it, not write it).
         for &(to, _) in RASTER {
             edges.push(Edge::new(Format::Heic, to, cost(to, 15)));
+        }
+        // RAW is input-only, like HEIC. The edges are listed whether or not this
+        // machine has the Raw Image Extension, so dropping a .cr2 answers with the
+        // install hint instead of "no route".
+        for &(to, _) in RASTER {
+            edges.push(Edge::new(Format::Raw, to, cost(to, 15)));
         }
         edges
     }

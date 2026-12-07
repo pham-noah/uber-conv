@@ -127,7 +127,7 @@ cleaned up afterwards, and the steps' progress is stitched into one bar
 
 | Family | Formats | Backend |
 |---|---|---|
-| Image | PNG, JPEG, GIF, BMP, TIFF, WebP, ICO; **SVG** and **HEIC** (input only); **AVIF** | `image` + libwebp (WebP is lossy, or lossless at quality 100); `resvg` for SVG; libheif or Windows' HEIF codec for HEIC; FFmpeg for AVIF |
+| Image | PNG, JPEG, GIF, BMP, TIFF, WebP, ICO; **SVG**, **HEIC** and **camera RAW** (input only); **AVIF** | `image` + libwebp (WebP is lossy, or lossless at quality 100); `resvg` for SVG; libheif or Windows' HEIF codec for HEIC; Windows' Raw Image Extension for RAW; FFmpeg for AVIF |
 | Audio | MP3, WAV, FLAC, Ogg Vorbis, Opus, M4A, AAC | FFmpeg |
 | Video | MP4, MKV, WebM, MOV, AVI, plus video -> GIF and GIF -> MP4/WebM | FFmpeg |
 | Data | JSON, YAML, TOML, CSV | serde + csv (JSON is the hub; JSON <-> YAML streams) |
@@ -173,6 +173,13 @@ Details worth knowing:
 * **7z** is input and output (LZMA, LZMA2, BZip2, PPMd). Password-protected
   archives are refused with a message rather than a password prompt; RAR is not
   supported at all.
+* **Camera RAW** (CR2, CR3, NEF, ARW, DNG, ORF, RW2, RAF, PEF, SRW, and friends)
+  is input only, and goes through the same Windows Imaging Component path as
+  HEIC: Microsoft's free "Raw Image Extension" does the demosaicing, so the
+  pixels match what Windows' own photo viewer shows. Without that extension the
+  conversion stops with a sentence saying so, because no sensible Rust RAW
+  decoder exists under a licence this project can carry (rawler and rawloader are
+  LGPL-2.1, zenraw is AGPL-3.0).
 
 ## Install on Windows
 
@@ -339,9 +346,9 @@ New formats are one line in the `formats!` table in `uberconv-core/src/format.rs
 
 ## Ideas for next
 
-PDF text extraction, xz/bz2 archives on their own, RAW photos, a watch folder, a
-plugin system (WASM/dylib), per-format presets, and replacing the FFmpeg sidecar
-with linked libav* if you want a single binary.
+PDF text extraction, xz/bz2 archives on their own, a watch folder, a plugin
+system (WASM/dylib), per-format presets, and replacing the FFmpeg sidecar with
+linked libav* if you want a single binary.
 
 ## License
 

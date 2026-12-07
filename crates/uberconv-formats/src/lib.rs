@@ -1,6 +1,6 @@
 //! Built-in converters for uberconv.
 //!
-//! * `image`   - PNG, JPEG, GIF, BMP, TIFF, WebP, ICO + SVG and HEIC input (in-process)
+//! * `image`   - PNG, JPEG, GIF, BMP, TIFF, WebP, ICO + SVG, HEIC and RAW input (in-process)
 //! * `data`    - JSON, YAML, TOML, CSV
 //! * `text`    - Markdown, HTML, plain text
 //! * `docx`    - Word <-> Markdown
@@ -16,7 +16,10 @@ pub mod heic;
 pub mod image_conv;
 pub mod meta;
 pub mod pdf;
+pub mod raw;
 pub mod text;
+#[cfg(windows)]
+pub(crate) mod wic;
 
 use uberconv_core::Registry;
 
