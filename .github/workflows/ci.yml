@@ -1,0 +1,53 @@
+name: CI
+
+# Windows only on purpose: the app is a GPUI binary that links the Windows SDK
+# resource compiler (rc.exe via winresource) and the Windows Imaging Component,
+# so a Linux runner would test a build nobody ships. If a macOS/Linux target is
+# added later, give it its own job — do not add it to this matrix and expect the
+# formats crate to compile there.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Backtraces turn "a test failed" into a location.
+  RUST_BACKTRACE: 1
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: test + build (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # Builds on the runner are ~10x slower cold; this keeps them warm.
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test the workspace
+        run: cargo test --workspace
+
+      # A release build needs fxc.exe from the Windows SDK and takes ~5 minutes,
+      # which is a release job's problem, not this one's. A debug build proves
+      # both binaries still link, including the icon/version resources.
+      - name: Build both binaries
+        run: cargo build -p uberconv-app -p uberconv-cli
+
+      - name: Smoke-test the CLI
+        shell: pwsh
+        run: |
+          $in  = Join-Path $env:RUNNER_TEMP 'ci-smoke.json'
+          $out = Join-Path $env:RUNNER_TEMP 'ci-smoke.yaml'
+          '{ "a": 1, "b": [1, 2] }' | Out-File -FilePath $in -Encoding utf8
+          ./target/debug/uberconv.exe $in $out
+          if (-not (Test-Path $out)) { throw "the CLI wrote nothing" }
+          Get-Content $out
