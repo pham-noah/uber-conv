@@ -13,14 +13,21 @@ pub fn available() -> bool {
     }
     #[cfg(all(windows, not(heic_libheif)))]
     {
-        return true;
+        return wic::decoder_installed();
     }
     #[allow(unreachable_code)]
     false
 }
 
-/// Why HEIC can't be decoded in this build.
+/// Why HEIC can't be decoded here.
 pub fn unavailable_reason() -> &'static str {
+    #[cfg(all(windows, not(heic_libheif)))]
+    {
+        return "this PC has no HEIF decoder: install “HEIF Image Extensions” from the \
+                Microsoft Store, or rebuild with UBERCONV_LIBHEIF_DIR pointing at a \
+                libheif install (see README, “HEIC”).";
+    }
+    #[allow(unreachable_code)]
     "HEIC needs libheif: rebuild with UBERCONV_LIBHEIF_DIR pointing at a libheif \
      install (see README, “HEIC”)."
 }
@@ -228,8 +235,9 @@ mod wic {
         Win32::{
             Foundation::GENERIC_READ,
             Graphics::Imaging::{
-                CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
-                WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnLoad,
+                CLSID_WICImagingFactory, GUID_ContainerFormatHeif, GUID_WICPixelFormat32bppRGBA,
+                IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapPaletteTypeMedianCut,
+                WICDecodeMetadataCacheOnLoad,
             },
             System::Com::{
                 CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -241,6 +249,24 @@ mod wic {
         Error::failed(format!(
             "HEIC: {what} failed ({e}). Windows needs the “HEIF Image Extensions” (and, for HEVC files, the HEVC video extension) from the Microsoft Store."
         ))
+    }
+
+    /// Is a HEIF decoder actually registered on this machine? Windows ships the
+    /// container but not the decoder: without the Store extension, asking for one
+    /// fails with WINCODEC_ERR_COMPONENTNOTFOUND, and every file we hand over
+    /// would fail the same way.
+    pub fn decoder_installed() -> bool {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let factory: IWICImagingFactory =
+                match CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) {
+                    Ok(f) => f,
+                    Err(_) => return false,
+                };
+            factory
+                .CreateDecoder(&GUID_ContainerFormatHeif, std::ptr::null())
+                .is_ok()
+        }
     }
 
     pub fn decode(path: &Path) -> Result<image::RgbaImage> {
