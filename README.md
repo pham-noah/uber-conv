@@ -132,7 +132,7 @@ cleaned up afterwards, and the steps' progress is stitched into one bar
 | Video | MP4, MKV, WebM, MOV, AVI, plus video -> GIF and GIF -> MP4/WebM | FFmpeg |
 | Data | JSON, YAML, TOML, CSV | serde + csv (JSON is the hub; JSON <-> YAML streams) |
 | Documents | Markdown, HTML, plain text, **Word (.docx)**, **PDF** | pulldown-cmark; own DOCX reader/writer; `hayro` (PDF render) + a small PDF writer |
-| Archive | **ZIP, TAR, TAR.GZ** | `zip`, `tar`, `flate2` (streamed repack, no extraction) |
+| Archive | **ZIP, TAR, TAR.GZ, 7z** | `zip`, `tar`, `flate2`, `sevenz-rust2` (streamed repack, no extraction) |
 
 Details worth knowing:
 
@@ -153,7 +153,9 @@ Details worth knowing:
   headers/footers are dropped. Word -> HTML/text and text -> Word go through
   Markdown automatically.
 * **Archives** keep permissions, timestamps and symlinks. Entries with absolute
-  paths or `..` are rejected.
+  paths or `..` are rejected. A 7z keeps the POSIX mode and a symlink the way
+  Unix 7-Zip does (mode in the attributes, target as the content), so Windows
+  7-Zip shows a symlink as a small file where Linux and macOS restore the link.
 * **AVIF** needs an FFmpeg build with libaom (encode) and dav1d (decode), which
   the static builds from `scripts/fetch-ffmpeg.sh` include. Alpha is not kept.
 * **HEIC** is input only (we read it, we don't write it). Two ways in, tried in
@@ -168,7 +170,9 @@ Details worth knowing:
   decodes the sample to identical 1280×854 pixels. That route adds ~22 MB of
   static libraries and makes the exe depend on `MSVCP140.dll`; the default Windows
   build (system codec) has neither cost.
-* Not supported: RAW photos, 7z/RAR.
+* **7z** is input and output (LZMA, LZMA2, BZip2, PPMd). Password-protected
+  archives are refused with a message rather than a password prompt; RAR is not
+  supported at all.
 
 ## Install on Windows
 
@@ -335,9 +339,9 @@ New formats are one line in the `formats!` table in `uberconv-core/src/format.rs
 
 ## Ideas for next
 
-Metadata copying (EXIF/ICC), all pages of a PDF at once, PDF text extraction,
-7z/xz/bz2 archives, RAW photos, a plugin system (WASM/dylib), per-format presets,
-and replacing the FFmpeg sidecar with linked libav* if you want a single binary.
+PDF text extraction, xz/bz2 archives on their own, RAW photos, a watch folder, a
+plugin system (WASM/dylib), per-format presets, and replacing the FFmpeg sidecar
+with linked libav* if you want a single binary.
 
 ## License
 

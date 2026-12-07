@@ -5,7 +5,7 @@
 //! * `text`    - Markdown, HTML, plain text
 //! * `docx`    - Word <-> Markdown
 //! * `pdf`     - PDF <-> images
-//! * `archive` - ZIP, TAR, TAR.GZ
+//! * `archive` - ZIP, TAR, TAR.GZ, 7z
 //! * `ffmpeg`  - audio + video (+ video -> GIF, AVIF), via a bundled FFmpeg sidecar binary
 
 pub mod archive;

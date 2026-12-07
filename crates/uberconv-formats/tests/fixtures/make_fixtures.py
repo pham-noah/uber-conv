@@ -77,6 +77,13 @@ with tarfile.open(out("sample.tar.gz"), "w:gz") as t:
             ti.size = len(data); t.addfile(ti, io.BytesIO(data))
     ti = tarfile.TarInfo("docs/link"); ti.type = tarfile.SYMTYPE; ti.linkname = "readme.txt"; ti.mtime = stamp
     t.addfile(ti)
+# sample.7z is made by 7-Zip itself, not here: a solid LZMA2 stream is the case a
+# real user's file is in, and Python's stdlib cannot write 7z. Regenerate with
+#   7z.exe a -t7z -m0=lzma2 -mx=9 -ms=on sample.7z <a dir holding: docs/readme.txt
+#     'hello archive\n', bin/run.sh '#!/bin/sh\necho hi\n', ünï/çödé.txt
+#     'unicode name', big.bin = bytes(range(256)) * 2000>
+# The entries in the committed fixture are prefixed "uberconv-7z/" (the folder
+# name) because it was archived by recursing into that directory.
 with zipfile.ZipFile(out("evil.zip"), "w") as z:
     z.writestr("../escape.txt", "nope")
 print("fixtures written:", sorted(os.listdir(here)))

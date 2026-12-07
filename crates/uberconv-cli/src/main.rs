@@ -15,7 +15,7 @@ const USAGE: &str = "\
 uberconv - convert anything to anything (that it knows how)
 
 Images (incl. SVG and HEIC input, AVIF), audio, video, data files, documents (Markdown,
-HTML, Word, PDF) and archives (ZIP, TAR, TAR.GZ).
+HTML, Word, PDF) and archives (ZIP, TAR, TAR.GZ, 7z).
 
 USAGE
   uberconv <INPUT> <OUTPUT>              format is taken from the file extensions

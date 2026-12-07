@@ -1,4 +1,4 @@
-//! ZIP <-> TAR <-> TAR.GZ, repacked as a stream.
+//! ZIP <-> TAR <-> TAR.GZ <-> 7z, repacked as a stream.
 //!
 //! Entries are copied straight from one archive into the other without
 //! extracting to disk. Files, directories and symlinks are kept, with their
@@ -16,10 +16,13 @@ use std::{
 };
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+use sevenz_rust2::{
+    ArchiveEntry as SzEntry, ArchiveReader, ArchiveWriter, EntryDecision, NtTime, Password as SzPassword,
+};
 use uberconv_core::{Context, Converter, Cost, Edge, Error, Format, Job, Result};
 use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
-const ARCHIVES: &[Format] = &[Format::Zip, Format::Tar, Format::TarGz];
+const ARCHIVES: &[Format] = &[Format::Zip, Format::Tar, Format::TarGz, Format::SevenZ];
 
 pub struct ArchiveConverter;
 
@@ -105,6 +108,14 @@ fn zip_time_to_unix(dt: DateTime) -> u64 {
     (days * 86400 + dt.hour() as i64 * 3600 + dt.minute() as i64 * 60 + dt.second() as i64).max(0) as u64
 }
 
+/// Unix seconds -> `SystemTime`, for the 7z timestamp fields.
+fn unix_to_system_time(secs: u64) -> Option<std::time::SystemTime> {
+    if secs == 0 {
+        return None;
+    }
+    std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(secs))
+}
+
 fn unix_to_zip_time(secs: u64) -> Option<DateTime> {
     let days = (secs / 86400) as i64;
     let rem = secs % 86400;
@@ -175,10 +186,20 @@ impl Sink {
 enum Output {
     Zip(ZipWriter<BufWriter<File>>),
     Tar(tar::Builder<Sink>),
+    SevenZ(Box<ArchiveWriter<BufWriter<File>>>),
 }
 
 fn zip_err(e: zip::result::ZipError) -> Error {
     Error::failed(format!("zip error: {e}"))
+}
+
+fn sz_err(e: sevenz_rust2::Error) -> Error {
+    let msg = e.to_string();
+    // The one 7z feature the dependency build leaves out.
+    if msg.to_ascii_lowercase().contains("encrypt") || msg.to_ascii_lowercase().contains("password") {
+        return Error::failed("this 7z archive is encrypted, which uberconv cannot read");
+    }
+    Error::failed(format!("7z error: {msg}"))
 }
 
 impl Output {
@@ -188,6 +209,7 @@ impl Output {
             Format::Zip => Output::Zip(ZipWriter::new(file)),
             Format::Tar => Output::Tar(tar::Builder::new(Sink::Plain(file))),
             Format::TarGz => Output::Tar(tar::Builder::new(Sink::Gz(GzEncoder::new(file, Compression::new(6))))),
+            Format::SevenZ => Output::SevenZ(Box::new(ArchiveWriter::new(file).map_err(sz_err)?)),
             other => return Err(Error::UnknownFormat(other.name().into())),
         })
     }
@@ -239,6 +261,40 @@ impl Output {
                     }
                 }
             }
+            Output::SevenZ(sz) => {
+                // 7-Zip stores the POSIX mode in the high 16 bits of the
+                // attributes, flagged by 0x8000, next to the DOS bits. A
+                // symlink is the mode carrying S_IFLNK, with the target as its
+                // content — the same shape tar gives it.
+                let mut sz_entry = if matches!(entry.kind, Kind::Dir) {
+                    SzEntry::new_directory(&entry.name)
+                } else {
+                    SzEntry::new_file(&entry.name)
+                };
+                if let Some(t) = unix_to_system_time(entry.mtime) {
+                    if let Ok(nt) = NtTime::try_from(t) {
+                        sz_entry.last_modified_date = nt;
+                        sz_entry.has_last_modified_date = true;
+                    }
+                }
+                let dos = if matches!(entry.kind, Kind::Dir) { 0x10 } else { 0x20 };
+                let mut mode = entry.mode & 0o7777;
+                if matches!(entry.kind, Kind::Symlink(_)) {
+                    mode |= 0o120000;
+                }
+                sz_entry.has_windows_attributes = true;
+                sz_entry.windows_attributes = dos | 0x8000 | ((mode & 0xFFFF) << 16);
+
+                let written = match &entry.kind {
+                    Kind::Dir => sz.push_archive_entry::<&mut dyn Read>(sz_entry, None),
+                    Kind::Symlink(target) => {
+                        let mut body: &[u8] = target.as_bytes();
+                        sz.push_archive_entry(sz_entry, Some(&mut body as &mut dyn Read))
+                    }
+                    Kind::File => sz.push_archive_entry(sz_entry, Some(&mut *data)),
+                };
+                written.map_err(sz_err)?;
+            }
         }
         Ok(())
     }
@@ -249,6 +305,9 @@ impl Output {
                 zip.finish().map_err(zip_err)?.flush()?;
             }
             Output::Tar(tar) => tar.into_inner()?.finish()?,
+            Output::SevenZ(sz) => {
+                sz.finish().map_err(|e| Error::Io(e))?.flush()?;
+            }
         }
         Ok(())
     }
@@ -262,6 +321,7 @@ fn repack(job: &Job<'_>, ctx: &Context) -> Result<()> {
     match job.from {
         Format::Zip => read_zip(job.input, ctx, &mut out)?,
         Format::Tar | Format::TarGz => read_tar(job.from == Format::TarGz, job.input, ctx, &mut out)?,
+        Format::SevenZ => read_7z(job.input, ctx, &mut out)?,
         other => return Err(Error::UnknownFormat(other.name().into())),
     }
     out.finish()?;
@@ -329,6 +389,79 @@ fn read_tar(gz: bool, path: &Path, ctx: &Context, out: &mut Output) -> Result<()
         };
         out.add(&Entry { name, kind, mode, mtime, size }, &mut entry)?;
     }
+    Ok(())
+}
+
+/// 7z entries, read through sevenz-rust2 (LZMA, LZMA2, BZip2, PPMd, Copy).
+fn read_7z(path: &Path, ctx: &Context, out: &mut Output) -> Result<()> {
+    let mut reader = ArchiveReader::open(path, SzPassword::empty()).map_err(sz_err)?;
+    let total: u64 = reader.archive().files.iter().filter(|f| !f.is_directory).map(|f| f.size).sum();
+    let done = Arc::new(AtomicU64::new(0));
+
+    // Errors cross the closure boundary through this slot, because the
+    // callback has to answer in sevenz-rust2's own error type.
+    let mut failure: Option<Error> = None;
+    let walk = reader.for_each_entries_with_decision(|entry, data| {
+        if ctx.cancel.is_cancelled() {
+            failure = Some(Error::Cancelled);
+            return Ok(EntryDecision::Stop);
+        }
+        if entry.is_anti_item || (!entry.has_stream && !entry.is_directory) {
+            return Ok(EntryDecision::Continue);
+        }
+        let name = match safe_name(&entry.name) {
+            Ok(n) if entry.is_directory => n.trim_end_matches('/').to_string(),
+            Ok(n) => n,
+            Err(e) => {
+                failure = Some(e);
+                return Ok(EntryDecision::Stop);
+            }
+        };
+
+        // The POSIX mode rides in the high 16 bits behind 0x8000, as 7-Zip
+        // writes it; without it there is nothing better than a default.
+        let unix_mode = if entry.has_windows_attributes && entry.windows_attributes & 0x8000 != 0 {
+            entry.windows_attributes >> 16
+        } else {
+            0
+        };
+        let mode = if unix_mode == 0 {
+            if entry.is_directory { 0o755 } else { 0o644 }
+        } else {
+            unix_mode as u32
+        };
+        let mtime = std::time::SystemTime::try_from(entry.last_modified_date)
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let mut tracked = Tracked { inner: data, ctx, done: done.clone(), total, last_pct: 0 };
+        let kind = if entry.is_directory {
+            Kind::Dir
+        } else if unix_mode & 0o170000 == 0o120000 {
+            let mut target = String::new();
+            if let Err(e) = tracked.read_to_string(&mut target) {
+                failure = Some(if ctx.cancel.is_cancelled() { Error::Cancelled } else { e.into() });
+                return Ok(EntryDecision::Stop);
+            }
+            Kind::Symlink(target)
+        } else {
+            Kind::File
+        };
+        let item = Entry { name, kind, mode, mtime, size: entry.size };
+        if let Err(e) = out.add(&item, &mut tracked) {
+            failure = Some(e);
+            return Ok(EntryDecision::Stop);
+        }
+        Ok(EntryDecision::Continue)
+    });
+
+    if let Some(e) = failure {
+        // An I/O error caused by our own cancellation should read as "cancelled".
+        return Err(if ctx.cancel.is_cancelled() { Error::Cancelled } else { e });
+    }
+    walk.map_err(sz_err)?;
     Ok(())
 }
 

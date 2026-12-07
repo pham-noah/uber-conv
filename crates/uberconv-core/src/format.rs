@@ -92,6 +92,9 @@ formats! {
     Zip      => ("ZIP",      Archive, ["zip"]),
     Tar      => ("TAR",      Archive, ["tar"]),
     TarGz    => ("TAR.GZ",   Archive, ["tar.gz", "tgz"]),
+    // Input and output: sevenz-rust2 (Apache-2.0) handles LZMA/LZMA2/BZip2/PPMd
+    // but not AES, so password-protected 7z files are rejected with a message.
+    SevenZ   => ("7z",       Archive, ["7z"]),
 }
 
 impl Format {

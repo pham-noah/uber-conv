@@ -411,6 +411,72 @@ fn archives_convert_between_all_three_formats() {
     expect_sample(&list_zip(&out));
 }
 
+fn list_7z(path: &Path) -> Listing {
+    let mut reader =
+        sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty()).unwrap();
+    let mut out = Listing::new();
+    reader
+        .for_each_entries(|e, data| {
+            let name = e.name.trim_end_matches('/').to_string();
+            let unix = if e.has_windows_attributes && e.windows_attributes & 0x8000 != 0 {
+                e.windows_attributes >> 16
+            } else {
+                0
+            };
+            let mut body = Vec::new();
+            data.read_to_end(&mut body).unwrap();
+            let kind = if e.is_directory {
+                "dir"
+            } else if unix & 0o170000 == 0o120000 {
+                "link"
+            } else {
+                "file"
+            };
+            out.insert(name, (kind, unix & 0o7777, body));
+            Ok(true)
+        })
+        .unwrap();
+    out
+}
+
+#[test]
+fn archives_convert_through_7z() {
+    let r = default_registry();
+    let dir = tempfile::tempdir().unwrap();
+
+    // Python-made zip -> 7z: names, modes and the symlink survive our writer.
+    let zip_in = staged(dir.path(), "sample.zip");
+    let sz = convert(&r, &zip_in, Format::SevenZ);
+    assert!(sz.to_string_lossy().ends_with("sample.7z"));
+    expect_sample(&list_7z(&sz));
+
+    // ... and reading our own 7z back gives the original archive again.
+    let back = dir.path().join("back.zip");
+    r.convert(&sz, &back, Format::SevenZ, Format::Zip, &Context::default()).unwrap();
+    expect_sample(&list_zip(&back));
+}
+
+/// The fixture is a solid LZMA2 archive written by 7-Zip itself (7z.exe a -ms=on
+/// -mx=9), because our writer puts every entry in its own block and a solid
+/// stream is the case a real user's file will be in.
+#[test]
+fn reads_a_7z_written_by_7zip_itself() {
+    let r = default_registry();
+    let dir = tempfile::tempdir().unwrap();
+    let sz_in = staged(dir.path(), "sample.7z");
+    let out = dir.path().join("from-7z.zip");
+    r.convert(&sz_in, &out, Format::SevenZ, Format::Zip, &Context::default()).unwrap();
+
+    let l = list_zip(&out);
+    assert_eq!(l["uberconv-7z/docs"].0, "dir");
+    assert_eq!(l["uberconv-7z/docs/readme.txt"].2, b"hello archive\n");
+    assert_eq!(l["uberconv-7z/bin/run.sh"].2, b"#!/bin/sh\necho hi\n");
+    assert_eq!(l["uberconv-7z/ünï/çödé.txt"].2, b"unicode name");
+    assert_eq!(l["uberconv-7z/big.bin"].2.len(), 512_000);
+    // 7-Zip on Windows stores no POSIX mode, so the reader falls back to 0644.
+    assert_eq!(l["uberconv-7z/docs/readme.txt"].1, 0o644);
+}
+
 #[test]
 fn unsafe_archives_are_refused() {
     let r = default_registry();
