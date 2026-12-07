@@ -27,6 +27,8 @@ serde_json = "1"
 # Reading an image's pixel size, for the "≈ 340 KB" estimate on a row.
 image = "0.24"
 raw-window-handle = "0.6"
+# Watch-folder support. CC0-1.0, so nothing to carry on the licence side.
+notify = "9"
 
 [target.'cfg(windows)'.dependencies]
 # "Overwrite" moves the old file to the Recycle Bin instead of deleting it.

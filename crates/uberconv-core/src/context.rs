@@ -21,7 +21,10 @@ impl CancelToken {
         Self::default()
     }
     pub fn child(&self) -> CancelToken {
-        CancelToken { flag: Arc::new(AtomicBool::new(false)), parent: Some(Arc::new(self.clone())) }
+        CancelToken {
+            flag: Arc::new(AtomicBool::new(false)),
+            parent: Some(Arc::new(self.clone())),
+        }
     }
     pub fn cancel(&self) {
         self.flag.store(true, Ordering::SeqCst);

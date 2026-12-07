@@ -40,8 +40,9 @@ impl Converter for DocxConverter {
                 std::fs::write(job.output, md)?;
             }
             (Format::Markdown, Format::Docx) => {
-                let md = std::fs::read_to_string(job.input)
-                    .map_err(|e| Error::failed(format!("could not read the Markdown as UTF-8 text: {e}")))?;
+                let md = std::fs::read_to_string(job.input).map_err(|e| {
+                    Error::failed(format!("could not read the Markdown as UTF-8 text: {e}"))
+                })?;
                 std::fs::write(job.output, markdown_to_docx(&md)?)?;
             }
             (f, t) => return Err(Error::failed(format!("docx converter can't do {f} -> {t}"))),
@@ -66,7 +67,11 @@ struct Run {
 enum Block {
     Heading(usize, Vec<Run>),
     Para(Vec<Run>),
-    Item { ordered: bool, level: usize, runs: Vec<Run> },
+    Item {
+        ordered: bool,
+        level: usize,
+        runs: Vec<Run>,
+    },
     Quote(Vec<Run>),
     /// Consecutive code paragraphs are merged into one block.
     Code(String),
@@ -85,12 +90,22 @@ fn local(name: &[u8]) -> &[u8] {
 }
 
 fn attr(e: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
-    e.attributes().flatten().find(|a| local(a.key.as_ref()) == key.as_bytes()).and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.into_owned()))
+    e.attributes()
+        .flatten()
+        .find(|a| local(a.key.as_ref()) == key.as_bytes())
+        .and_then(|a| {
+            a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                .ok()
+                .map(|v| v.into_owned())
+        })
 }
 
 /// `<w:b/>` is on, `<w:b w:val="0"/>` / `"false"` is off.
 fn toggle(e: &quick_xml::events::BytesStart<'_>) -> bool {
-    !matches!(attr(e, "val").as_deref(), Some("0") | Some("false") | Some("off"))
+    !matches!(
+        attr(e, "val").as_deref(),
+        Some("0") | Some("false") | Some("off")
+    )
 }
 
 fn entity_text(name: &str) -> Option<String> {
@@ -138,7 +153,8 @@ fn parse_styles(xml: &str) -> HashMap<String, String> {
 fn parse_numbering(xml: &str) -> HashMap<(String, usize), bool> {
     let mut num_to_abstract: HashMap<String, String> = HashMap::new();
     let mut abstract_levels: HashMap<(String, usize), bool> = HashMap::new();
-    let (mut cur_num, mut cur_abs, mut cur_lvl): (Option<String>, Option<String>, usize) = (None, None, 0);
+    let (mut cur_num, mut cur_abs, mut cur_lvl): (Option<String>, Option<String>, usize) =
+        (None, None, 0);
     let mut reader = Reader::from_str(xml);
     loop {
         match reader.read_event() {
@@ -184,7 +200,9 @@ fn parse_rels(xml: &str) -> HashMap<String, String> {
     let mut reader = Reader::from_str(xml);
     loop {
         match reader.read_event() {
-            Ok(Xml::Start(e)) | Ok(Xml::Empty(e)) if local(e.name().as_ref()) == b"Relationship" => {
+            Ok(Xml::Start(e)) | Ok(Xml::Empty(e))
+                if local(e.name().as_ref()) == b"Relationship" =>
+            {
                 if let (Some(id), Some(t)) = (attr(&e, "Id"), attr(&e, "Target")) {
                     map.insert(id, t);
                 }
@@ -202,9 +220,15 @@ fn docx_to_markdown(path: &std::path::Path) -> Result<String> {
         .map_err(|e| Error::failed(format!("not a valid .docx (zip) file: {e}")))?;
     let document = read_part(&mut zip, "word/document.xml")
         .ok_or_else(|| Error::failed("not a Word document: word/document.xml is missing"))?;
-    let styles = read_part(&mut zip, "word/styles.xml").map(|s| parse_styles(&s)).unwrap_or_default();
-    let numbering = read_part(&mut zip, "word/numbering.xml").map(|s| parse_numbering(&s)).unwrap_or_default();
-    let rels = read_part(&mut zip, "word/_rels/document.xml.rels").map(|s| parse_rels(&s)).unwrap_or_default();
+    let styles = read_part(&mut zip, "word/styles.xml")
+        .map(|s| parse_styles(&s))
+        .unwrap_or_default();
+    let numbering = read_part(&mut zip, "word/numbering.xml")
+        .map(|s| parse_numbering(&s))
+        .unwrap_or_default();
+    let rels = read_part(&mut zip, "word/_rels/document.xml.rels")
+        .map(|s| parse_rels(&s))
+        .unwrap_or_default();
 
     let blocks = parse_document(&document, &styles, &numbering, &rels);
     Ok(render_markdown(&blocks))
@@ -277,14 +301,26 @@ fn parse_document(
                     }
                     b"r" if !is_empty => {
                         in_run = true;
-                        run = Run { link: link.clone(), ..Run::default() };
+                        run = Run {
+                            link: link.clone(),
+                            ..Run::default()
+                        };
                     }
                     b"b" if in_run && !in_ppr => run.bold = toggle(e),
                     b"i" if in_run && !in_ppr => run.italic = toggle(e),
                     b"strike" if in_run => run.strike = toggle(e),
                     b"rFonts" if in_run => {
                         let font = attr(e, "ascii").unwrap_or_default().to_lowercase();
-                        if ["consolas", "courier new", "courier", "menlo", "monaco", "source code pro"].contains(&font.as_str()) {
+                        if [
+                            "consolas",
+                            "courier new",
+                            "courier",
+                            "menlo",
+                            "monaco",
+                            "source code pro",
+                        ]
+                        .contains(&font.as_str())
+                        {
                             run.code = true;
                         }
                     }
@@ -327,7 +363,11 @@ fn parse_document(
                 b"p" => {
                     in_para = false;
                     if table_depth >= 1 {
-                        let text: String = runs.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("");
+                        let text: String = runs
+                            .iter()
+                            .map(|r| r.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("");
                         if table_depth == 1 {
                             if !cell.is_empty() && !text.is_empty() {
                                 cell.push(' ');
@@ -335,13 +375,20 @@ fn parse_document(
                             cell.push_str(text.trim());
                         }
                     } else if runs.iter().any(|r| !r.text.trim().is_empty()) {
-                        let name = para_style.as_ref().and_then(|s| styles.get(s)).cloned().unwrap_or_default();
+                        let name = para_style
+                            .as_ref()
+                            .and_then(|s| styles.get(s))
+                            .cloned()
+                            .unwrap_or_default();
                         let style_id = para_style.clone().unwrap_or_default().to_lowercase();
                         let heading = if name == "title" || style_id == "title" {
                             Some(1)
                         } else if name == "subtitle" {
                             Some(2)
-                        } else if let Some(n) = name.strip_prefix("heading ").or_else(|| style_id.strip_prefix("heading")) {
+                        } else if let Some(n) = name
+                            .strip_prefix("heading ")
+                            .or_else(|| style_id.strip_prefix("heading"))
+                        {
                             n.trim().parse::<usize>().ok().map(|n| n.clamp(1, 6))
                         } else {
                             None
@@ -357,15 +404,28 @@ fn parse_document(
                                 }
                                 _ => blocks.push(Block::Code(line)),
                             }
-                        } else if name == "quote" || name == "intense quote" || style_id == "quote" {
+                        } else if name == "quote" || name == "intense quote" || style_id == "quote"
+                        {
                             blocks.push(Block::Quote(taken));
                         } else if let Some(level) = heading {
                             blocks.push(Block::Heading(level, taken));
                         } else if let Some((id, level)) = &para_num {
-                            let bullet = numbering.get(&(id.clone(), *level)).copied().unwrap_or(true);
-                            blocks.push(Block::Item { ordered: !bullet, level: *level, runs: taken });
-                        } else if name.starts_with("list bullet") || name.starts_with("list number") {
-                            blocks.push(Block::Item { ordered: name.starts_with("list number"), level: 0, runs: taken });
+                            let bullet = numbering
+                                .get(&(id.clone(), *level))
+                                .copied()
+                                .unwrap_or(true);
+                            blocks.push(Block::Item {
+                                ordered: !bullet,
+                                level: *level,
+                                runs: taken,
+                            });
+                        } else if name.starts_with("list bullet") || name.starts_with("list number")
+                        {
+                            blocks.push(Block::Item {
+                                ordered: name.starts_with("list number"),
+                                level: 0,
+                                runs: taken,
+                            });
                         } else {
                             blocks.push(Block::Para(taken));
                         }
@@ -406,7 +466,8 @@ fn escape_line_start(s: String) -> String {
         || s.starts_with('+')
         || s.starts_with("- ")
         || s.starts_with("\\>")
-        || s.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        || s.split_once(". ")
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     if starts_block {
         format!("\\{s}")
     } else {
@@ -420,7 +481,11 @@ fn runs_to_md(runs: &[Run]) -> String {
     for r in runs {
         match merged.last_mut() {
             Some(last)
-                if last.bold == r.bold && last.italic == r.italic && last.strike == r.strike && last.code == r.code && last.link == r.link =>
+                if last.bold == r.bold
+                    && last.italic == r.italic
+                    && last.strike == r.strike
+                    && last.code == r.code
+                    && last.link == r.link =>
             {
                 last.text.push_str(&r.text)
             }
@@ -437,7 +502,11 @@ fn runs_to_md(runs: &[Run]) -> String {
         }
         let lead = &r.text[..r.text.len() - r.text.trim_start().len()];
         let trail = &r.text[r.text.trim_end().len()..];
-        let mut body = if r.code { format!("`{}`", trimmed.replace('`', "'")) } else { escape_md(trimmed).replace('\n', "  \n") };
+        let mut body = if r.code {
+            format!("`{}`", trimmed.replace('`', "'"))
+        } else {
+            escape_md(trimmed).replace('\n', "  \n")
+        };
         if !r.code {
             if r.strike {
                 body = format!("~~{body}~~");
@@ -465,7 +534,11 @@ fn render_markdown(blocks: &[Block]) -> String {
     for block in blocks {
         let is_item = matches!(block, Block::Item { .. });
         if !out.is_empty() {
-            out.push_str(if is_item && prev_was_item { "\n" } else { "\n\n" });
+            out.push_str(if is_item && prev_was_item {
+                "\n"
+            } else {
+                "\n\n"
+            });
         }
         match block {
             Block::Heading(level, runs) => {
@@ -483,7 +556,11 @@ fn render_markdown(blocks: &[Block]) -> String {
                 out.push_str(text);
                 out.push_str("\n```");
             }
-            Block::Item { ordered, level, runs } => {
+            Block::Item {
+                ordered,
+                level,
+                runs,
+            } => {
                 out.push_str(&"  ".repeat(*level));
                 out.push_str(if *ordered { "1. " } else { "- " });
                 out.push_str(&runs_to_md(runs));
@@ -492,7 +569,9 @@ fn render_markdown(blocks: &[Block]) -> String {
                 let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
                 let cell = |s: &str| escape_md(s).replace('|', "\\|").replace('\n', " ");
                 for (i, r) in rows.iter().enumerate() {
-                    let cells: Vec<String> = (0..cols).map(|c| cell(r.get(c).map(String::as_str).unwrap_or(""))).collect();
+                    let cells: Vec<String> = (0..cols)
+                        .map(|c| cell(r.get(c).map(String::as_str).unwrap_or("")))
+                        .collect();
                     out.push_str(&format!("| {} |\n", cells.join(" | ")));
                     if i == 0 {
                         out.push_str(&format!("|{}|\n", " --- |".repeat(cols)));
@@ -512,7 +591,10 @@ fn render_markdown(blocks: &[Block]) -> String {
 // ═══════════════════════════ writing ═══════════════════════════
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[derive(Default)]
@@ -558,8 +640,15 @@ impl Writer {
         if self.strike > 0 {
             props.push_str("<w:strike/>");
         }
-        let rpr = if props.is_empty() { String::new() } else { format!("<w:rPr>{props}</w:rPr>") };
-        format!("<w:r>{rpr}<w:t xml:space=\"preserve\">{}</w:t></w:r>", xml_escape(text))
+        let rpr = if props.is_empty() {
+            String::new()
+        } else {
+            format!("<w:rPr>{props}</w:rPr>")
+        };
+        format!(
+            "<w:r>{rpr}<w:t xml:space=\"preserve\">{}</w:t></w:r>",
+            xml_escape(text)
+        )
     }
 
     fn add_text(&mut self, text: &str, code: bool) {
@@ -590,8 +679,13 @@ impl Writer {
 
     fn flush_para(&mut self) {
         if self.para_open {
-            let ppr = if self.para_props.is_empty() { String::new() } else { format!("<w:pPr>{}</w:pPr>", self.para_props) };
-            self.body.push_str(&format!("<w:p>{ppr}{}</w:p>", self.para_content));
+            let ppr = if self.para_props.is_empty() {
+                String::new()
+            } else {
+                format!("<w:pPr>{}</w:pPr>", self.para_props)
+            };
+            self.body
+                .push_str(&format!("<w:p>{ppr}{}</w:p>", self.para_content));
             self.para_open = false;
             self.para_content.clear();
             self.para_props.clear();
@@ -616,8 +710,12 @@ impl Writer {
 }
 
 fn markdown_to_docx(md: &str) -> Result<Vec<u8>> {
-    let options = MdOptions::ENABLE_TABLES | MdOptions::ENABLE_STRIKETHROUGH | MdOptions::ENABLE_TASKLISTS;
-    let mut w = Writer { next_num_id: 2, ..Writer::default() };
+    let options =
+        MdOptions::ENABLE_TABLES | MdOptions::ENABLE_STRIKETHROUGH | MdOptions::ENABLE_TASKLISTS;
+    let mut w = Writer {
+        next_num_id: 2,
+        ..Writer::default()
+    };
     let mut item_pending = false; // a list item just started; its first paragraph carries the bullet
 
     for ev in Parser::new_ext(md, options) {
@@ -726,21 +824,29 @@ fn markdown_to_docx(md: &str) -> Result<Vec<u8>> {
                 w.row_cells.clear();
             }
             Event::End(TagEnd::TableHead) => {
-                w.table_rows.push_str(&format!("<w:tr>{}</w:tr>", w.row_cells));
+                w.table_rows
+                    .push_str(&format!("<w:tr>{}</w:tr>", w.row_cells));
                 w.in_header_row = false;
             }
             Event::Start(Tag::TableRow) => w.row_cells.clear(),
-            Event::End(TagEnd::TableRow) => w.table_rows.push_str(&format!("<w:tr>{}</w:tr>", w.row_cells)),
+            Event::End(TagEnd::TableRow) => w
+                .table_rows
+                .push_str(&format!("<w:tr>{}</w:tr>", w.row_cells)),
             Event::Start(Tag::TableCell) => w.cell_content.clear(),
             Event::End(TagEnd::TableCell) => {
-                let cell = format!("<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr><w:p>{}</w:p></w:tc>", w.cell_content);
+                let cell = format!(
+                    "<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr><w:p>{}</w:p></w:tc>",
+                    w.cell_content
+                );
                 w.row_cells.push_str(&cell);
             }
             Event::Text(t) => {
                 if w.in_code_block {
                     for line in t.trim_end_matches('\n').split('\n') {
                         let r = w.run(line, true);
-                        w.body.push_str(&format!("<w:p><w:pPr><w:pStyle w:val=\"CodeBlock\"/></w:pPr>{r}</w:p>"));
+                        w.body.push_str(&format!(
+                            "<w:p><w:pPr><w:pStyle w:val=\"CodeBlock\"/></w:pPr>{r}</w:p>"
+                        ));
                     }
                 } else {
                     w.add_text(&t, false);
@@ -765,7 +871,8 @@ fn markdown_to_docx(md: &str) -> Result<Vec<u8>> {
 const NS: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
 
 fn package(w: &Writer) -> Result<Vec<u8>> {
-    let zip_err = |e: zip::result::ZipError| Error::failed(format!("could not build the .docx: {e}"));
+    let zip_err =
+        |e: zip::result::ZipError| Error::failed(format!("could not build the .docx: {e}"));
     let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     let mut add = |name: &str, content: &str| -> Result<()> {

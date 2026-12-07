@@ -83,22 +83,52 @@ pub fn with_alpha(color: u32, alpha: u8) -> Rgba {
 
 /// The brand gradient: violet -> cyan.
 pub fn brand(angle: f32) -> Background {
-    linear_gradient(angle, linear_color_stop(rgb(VIOLET), 0.0), linear_color_stop(rgb(CYAN), 1.0))
+    linear_gradient(
+        angle,
+        linear_color_stop(rgb(VIOLET), 0.0),
+        linear_color_stop(rgb(CYAN), 1.0),
+    )
 }
 
-pub fn ink() -> Rgba { rgb(t().ink) }
-pub fn panel() -> Rgba { rgb(t().panel) }
-pub fn raised() -> Rgba { rgb(t().raised) }
-pub fn text() -> Rgba { rgb(t().text) }
-pub fn muted() -> Rgba { rgb(t().muted) }
-pub fn faint() -> Rgba { rgb(t().faint) }
-pub fn line() -> Rgba { rgba(t().line) }
-pub fn wash() -> Rgba { rgba(t().wash) }
-pub fn wash_hi() -> Rgba { rgba(t().wash_hi) }
-pub fn good() -> Rgba { rgb(t().good) }
-pub fn bad() -> Rgba { rgb(t().bad) }
-pub fn warn() -> Rgba { rgb(t().warn) }
-pub fn glow() -> Rgba { with_alpha(VIOLET, t().glow) }
+pub fn ink() -> Rgba {
+    rgb(t().ink)
+}
+pub fn panel() -> Rgba {
+    rgb(t().panel)
+}
+pub fn raised() -> Rgba {
+    rgb(t().raised)
+}
+pub fn text() -> Rgba {
+    rgb(t().text)
+}
+pub fn muted() -> Rgba {
+    rgb(t().muted)
+}
+pub fn faint() -> Rgba {
+    rgb(t().faint)
+}
+pub fn line() -> Rgba {
+    rgba(t().line)
+}
+pub fn wash() -> Rgba {
+    rgba(t().wash)
+}
+pub fn wash_hi() -> Rgba {
+    rgba(t().wash_hi)
+}
+pub fn good() -> Rgba {
+    rgb(t().good)
+}
+pub fn bad() -> Rgba {
+    rgb(t().bad)
+}
+pub fn warn() -> Rgba {
+    rgb(t().warn)
+}
+pub fn glow() -> Rgba {
+    with_alpha(VIOLET, t().glow)
+}
 
 /// Family accent colours, darkened in the light theme to keep text readable.
 pub fn family_color(f: Family) -> u32 {

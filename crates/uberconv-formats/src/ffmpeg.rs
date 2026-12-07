@@ -29,7 +29,13 @@ const AUDIO: &[Format] = &[
     Format::M4a,
     Format::Aac,
 ];
-const VIDEO: &[Format] = &[Format::Mp4, Format::Mkv, Format::WebM, Format::Mov, Format::Avi];
+const VIDEO: &[Format] = &[
+    Format::Mp4,
+    Format::Mkv,
+    Format::WebM,
+    Format::Mov,
+    Format::Avi,
+];
 
 fn exe_name() -> &'static str {
     if cfg!(windows) {
@@ -50,7 +56,10 @@ pub fn locate_ffmpeg() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    if let Some(dir) = env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+    if let Some(dir) = env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
         let candidates = [
             dir.join(exe_name()),
             dir.join("binaries").join(exe_name()),
@@ -79,12 +88,17 @@ impl FfmpegConverter {
     }
 
     pub fn with_binary(binary: impl Into<PathBuf>) -> Self {
-        FfmpegConverter { binary: binary.into() }
+        FfmpegConverter {
+            binary: binary.into(),
+        }
     }
 }
 
 fn lossy_audio(f: Format) -> bool {
-    matches!(f, Format::Mp3 | Format::Ogg | Format::Opus | Format::M4a | Format::Aac)
+    matches!(
+        f,
+        Format::Mp3 | Format::Ogg | Format::Opus | Format::M4a | Format::Aac
+    )
 }
 
 impl Converter for FfmpegConverter {
@@ -98,7 +112,13 @@ impl Converter for FfmpegConverter {
 
     fn edges(&self) -> Vec<Edge> {
         let mut edges = Vec::new();
-        let audio_cost = |to: Format, w: u32| if lossy_audio(to) { Cost::lossy(w) } else { Cost::lossless(w) };
+        let audio_cost = |to: Format, w: u32| {
+            if lossy_audio(to) {
+                Cost::lossy(w)
+            } else {
+                Cost::lossless(w)
+            }
+        };
 
         for &from in AUDIO {
             for &to in AUDIO {
@@ -143,9 +163,20 @@ fn output_args(to: Format, ctx: &Context) -> Vec<String> {
     let even = s("scale=trunc(iw/2)*2:trunc(ih/2)*2");
     let h264 = |movflags: bool| {
         let mut a = vec![
-            s("-c:v"), s("libx264"), s("-preset"), s("medium"), s("-crf"), crf.to_string(),
-            s("-pix_fmt"), s("yuv420p"), s("-vf"), even.clone(),
-            s("-c:a"), s("aac"), s("-b:a"), br.clone(),
+            s("-c:v"),
+            s("libx264"),
+            s("-preset"),
+            s("medium"),
+            s("-crf"),
+            crf.to_string(),
+            s("-pix_fmt"),
+            s("yuv420p"),
+            s("-vf"),
+            even.clone(),
+            s("-c:a"),
+            s("aac"),
+            s("-b:a"),
+            br.clone(),
         ];
         if movflags {
             a.extend([s("-movflags"), s("+faststart")]);
@@ -218,7 +249,13 @@ fn parse_duration(ffmpeg_stderr: &str) -> Option<f64> {
     (total > 0.0).then_some(total)
 }
 
-fn run_ffmpeg(bin: &Path, input: &Path, output: &Path, args: &[String], ctx: &Context) -> Result<()> {
+fn run_ffmpeg(
+    bin: &Path,
+    input: &Path,
+    output: &Path,
+    args: &[String],
+    ctx: &Context,
+) -> Result<()> {
     ctx.cancel.check()?;
 
     let mut cmd = Command::new(bin);
@@ -302,7 +339,9 @@ fn run_ffmpeg(bin: &Path, input: &Path, output: &Path, args: &[String], ctx: &Co
     if !status.success() {
         let tail: Vec<&str> = stderr_text.lines().rev().take(4).collect();
         let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-        return Err(Error::failed(format!("ffmpeg exited with {status}:\n{tail}")));
+        return Err(Error::failed(format!(
+            "ffmpeg exited with {status}:\n{tail}"
+        )));
     }
     Ok(())
 }

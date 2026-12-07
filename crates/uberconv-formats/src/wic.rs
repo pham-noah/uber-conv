@@ -19,7 +19,9 @@ use windows::{
             GUID_WICPixelFormat32bppRGBA, IWICImagingFactory, WICBitmapDitherTypeNone,
             WICBitmapPaletteTypeMedianCut, WICDecodeMetadataCacheOnLoad,
         },
-        System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED},
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        },
     },
 };
 
@@ -73,14 +75,22 @@ pub(crate) fn decode(what: &str, path: &Path) -> Result<image::RgbaImage> {
             .CreateDecoderFromFilename(&hpath, None, GENERIC_READ, WICDecodeMetadataCacheOnLoad)
             .map_err(|e| fail("opening the file (unsupported variant?)", e))?;
 
-        let frame = decoder.GetFrame(0).map_err(|e| fail("reading frame 0", e))?;
+        let frame = decoder
+            .GetFrame(0)
+            .map_err(|e| fail("reading frame 0", e))?;
         let (mut w, mut h) = (0u32, 0u32);
-        frame.GetSize(&mut w, &mut h).map_err(|e| fail("reading the size", e))?;
+        frame
+            .GetSize(&mut w, &mut h)
+            .map_err(|e| fail("reading the size", e))?;
         if w == 0 || h == 0 {
-            return Err(Error::failed(format!("{what}: the decoder returned an empty image")));
+            return Err(Error::failed(format!(
+                "{what}: the decoder returned an empty image"
+            )));
         }
 
-        let converter = factory.CreateFormatConverter().map_err(|e| fail("creating the pixel converter", e))?;
+        let converter = factory
+            .CreateFormatConverter()
+            .map_err(|e| fail("creating the pixel converter", e))?;
         converter
             .Initialize(
                 &frame,

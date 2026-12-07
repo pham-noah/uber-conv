@@ -10,7 +10,11 @@ use crate::{assets::FONT_FAMILY, theme as th};
 
 /// GPUI draws SVGs as a mask and tints them with the text colour.
 pub fn icon(path: &'static str, size_px: f32, color: impl Into<Hsla>) -> Svg {
-    svg().path(path).size(px(size_px)).flex_none().text_color(color)
+    svg()
+        .path(path)
+        .size(px(size_px))
+        .flex_none()
+        .text_color(color)
 }
 
 /// "Ctrl+" or the Command symbol, for shortcut hints.
@@ -76,7 +80,10 @@ pub fn icon_tile(path: &'static str, color: u32, tile: f32) -> Div {
         .items_center()
         .justify_center()
         .rounded(px(tile * 0.28))
-        .bg(th::with_alpha(color, if th::t().light { 0x1c } else { 0x24 }))
+        .bg(th::with_alpha(
+            color,
+            if th::t().light { 0x1c } else { 0x24 },
+        ))
         .child(icon(path, tile * 0.5, rgb(color)))
 }
 
@@ -99,7 +106,11 @@ fn focus_ring(s: gpui::StyleRefinement) -> gpui::StyleRefinement {
     s.border_color(rgb(th::CYAN))
 }
 
-fn button_base(id: &'static str, label: impl Into<SharedString>, icon_path: &'static str) -> Stateful<Div> {
+fn button_base(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    icon_path: &'static str,
+) -> Stateful<Div> {
     div()
         .id(id)
         .tab_index(0)
@@ -119,7 +130,11 @@ fn button_base(id: &'static str, label: impl Into<SharedString>, icon_path: &'st
         .child(label.into())
 }
 
-pub fn primary_button(id: &'static str, label: impl Into<SharedString>, icon_path: &'static str) -> Stateful<Div> {
+pub fn primary_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    icon_path: &'static str,
+) -> Stateful<Div> {
     button_base(id, label, icon_path)
         .bg(th::brand(100.0))
         .text_color(rgb(0xffffff))
@@ -127,7 +142,11 @@ pub fn primary_button(id: &'static str, label: impl Into<SharedString>, icon_pat
         .hover(|s| s.opacity(0.9))
 }
 
-pub fn ghost_button(id: &'static str, label: impl Into<SharedString>, icon_path: &'static str) -> Stateful<Div> {
+pub fn ghost_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    icon_path: &'static str,
+) -> Stateful<Div> {
     button_base(id, label, icon_path)
         .bg(th::wash())
         .border_color(th::line())
@@ -136,7 +155,11 @@ pub fn ghost_button(id: &'static str, label: impl Into<SharedString>, icon_path:
         .focus(focus_ring)
 }
 
-pub fn danger_button(id: &'static str, label: impl Into<SharedString>, icon_path: &'static str) -> Stateful<Div> {
+pub fn danger_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    icon_path: &'static str,
+) -> Stateful<Div> {
     button_base(id, label, icon_path)
         .bg(th::with_alpha(th::t().bad, 0x1c))
         .border_color(th::with_alpha(th::t().bad, 0x55))
@@ -146,7 +169,11 @@ pub fn danger_button(id: &'static str, label: impl Into<SharedString>, icon_path
 }
 
 /// Small square icon-only button.
-pub fn icon_button(id: impl Into<ElementId>, path: &'static str, tooltip: impl Into<SharedString>) -> Stateful<Div> {
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    path: &'static str,
+    tooltip: impl Into<SharedString>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .tab_index(0)
@@ -213,7 +240,9 @@ pub fn format_chip(id: SharedString, fmt: Format, selected: bool, lossy: bool) -
         .border_1()
         .focus(focus_ring)
         .when(selected, |d| {
-            d.bg(th::with_alpha(c, 0x30)).border_color(th::with_alpha(c, 0xb0)).text_color(rgb(c))
+            d.bg(th::with_alpha(c, 0x30))
+                .border_color(th::with_alpha(c, 0xb0))
+                .text_color(rgb(c))
         })
         .when(!selected, |d| {
             d.bg(th::wash())
@@ -221,12 +250,21 @@ pub fn format_chip(id: SharedString, fmt: Format, selected: bool, lossy: bool) -
                 .text_color(th::muted())
                 .hover(|s| s.bg(th::wash_hi()).text_color(th::text()))
         })
-        .child(div().flex().items_center().gap(px(4.)).child(fmt.name()).when(lossy, |d| {
-            d.child(div().text_color(th::warn()).child("~"))
-        }))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(fmt.name())
+                .when(lossy, |d| d.child(div().text_color(th::warn()).child("~"))),
+        )
 }
 
-pub fn seg_button(id: SharedString, label: impl Into<SharedString>, selected: bool) -> Stateful<Div> {
+pub fn seg_button(
+    id: SharedString,
+    label: impl Into<SharedString>,
+    selected: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .tab_index(0)
@@ -237,9 +275,12 @@ pub fn seg_button(id: SharedString, label: impl Into<SharedString>, selected: bo
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .whitespace_nowrap()
-        .when(selected, |d| d.bg(th::brand(135.)).text_color(rgb(0xffffff)))
+        .when(selected, |d| {
+            d.bg(th::brand(135.)).text_color(rgb(0xffffff))
+        })
         .when(!selected, |d| {
-            d.text_color(th::muted()).hover(|s| s.bg(th::wash_hi()).text_color(th::text()))
+            d.text_color(th::muted())
+                .hover(|s| s.bg(th::wash_hi()).text_color(th::text()))
         })
         .focus(|s| s.bg(th::wash_hi()))
         .child(label.into())

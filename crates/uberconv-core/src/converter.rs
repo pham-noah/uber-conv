@@ -16,10 +16,16 @@ pub struct Cost {
 
 impl Cost {
     pub const fn lossless(weight: u32) -> Self {
-        Cost { weight, lossy: false }
+        Cost {
+            weight,
+            lossy: false,
+        }
     }
     pub const fn lossy(weight: u32) -> Self {
-        Cost { weight, lossy: true }
+        Cost {
+            weight,
+            lossy: true,
+        }
     }
     pub fn total(self) -> u32 {
         self.weight + if self.lossy { LOSSY_PENALTY } else { 0 }

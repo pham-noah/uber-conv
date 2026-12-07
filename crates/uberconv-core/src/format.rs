@@ -138,7 +138,11 @@ impl Format {
         };
         match Format::match_name(name) {
             Some((_, ext)) => name[..name.len() - ext.len() - 1].to_string(),
-            None => path.file_stem().and_then(|s| s.to_str()).unwrap_or(name).to_string(),
+            None => path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(name)
+                .to_string(),
         }
     }
 
@@ -160,7 +164,12 @@ impl FromStr for Format {
     fn from_str(s: &str) -> Result<Self> {
         let t = s.trim().trim_start_matches('.');
         Format::from_extension(t)
-            .or_else(|| Format::ALL.iter().copied().find(|f| f.name().eq_ignore_ascii_case(t)))
+            .or_else(|| {
+                Format::ALL
+                    .iter()
+                    .copied()
+                    .find(|f| f.name().eq_ignore_ascii_case(t))
+            })
             .ok_or_else(|| Error::UnknownFormat(s.to_string()))
     }
 }
@@ -171,13 +180,22 @@ mod tests {
 
     #[test]
     fn compound_extensions() {
-        assert_eq!(Format::from_path(Path::new("/x/backup.tar.gz")), Some(Format::TarGz));
-        assert_eq!(Format::from_path(Path::new("BACKUP.TGZ")), Some(Format::TarGz));
+        assert_eq!(
+            Format::from_path(Path::new("/x/backup.tar.gz")),
+            Some(Format::TarGz)
+        );
+        assert_eq!(
+            Format::from_path(Path::new("BACKUP.TGZ")),
+            Some(Format::TarGz)
+        );
         assert_eq!(Format::from_path(Path::new("a.tar")), Some(Format::Tar));
         assert_eq!(Format::from_path(Path::new("plain.gz")), None);
         assert_eq!(Format::from_path(Path::new(".png")), None); // hidden file, no stem
         assert_eq!(Format::stem_of(Path::new("dir/backup.tar.gz")), "backup");
-        assert_eq!(Format::stem_of(Path::new("my.photo.final.jpeg")), "my.photo.final");
+        assert_eq!(
+            Format::stem_of(Path::new("my.photo.final.jpeg")),
+            "my.photo.final"
+        );
         assert_eq!(Format::stem_of(Path::new("notes.xyz")), "notes");
         assert_eq!(
             Format::with_format_extension(Path::new("d/a.tar.gz"), Format::Zip),

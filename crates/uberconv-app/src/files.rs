@@ -27,8 +27,20 @@ pub fn human_size(bytes: u64) -> String {
 
 /// `3.3 MB -> 512 KB` plus whether that's a saving.
 pub fn size_change(before: u64, after: u64) -> (String, bool) {
-    let pct = if before > 0 { (after as f64 / before as f64 - 1.0) * 100.0 } else { 0.0 };
-    (format!("{} → {} · {:+.0}%", human_size(before), human_size(after), pct), after <= before)
+    let pct = if before > 0 {
+        (after as f64 / before as f64 - 1.0) * 100.0
+    } else {
+        0.0
+    };
+    (
+        format!(
+            "{} → {} · {:+.0}%",
+            human_size(before),
+            human_size(after),
+            pct
+        ),
+        after <= before,
+    )
 }
 
 #[derive(Default, Debug)]
@@ -71,7 +83,10 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Collected) {
             out.truncated = true;
             return;
         }
-        let hidden = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'));
+        let hidden = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with('.'));
         if hidden {
             continue;
         }
@@ -187,18 +202,29 @@ pub fn notify(title: &str, body: &str) {
     std::thread::spawn(move || {
         #[cfg(target_os = "linux")]
         {
-            let _ = Command::new("notify-send").args(["-a", "uberconv", &title, &body]).status();
+            let _ = Command::new("notify-send")
+                .args(["-a", "uberconv", &title, &body])
+                .status();
         }
         #[cfg(target_os = "macos")]
         {
             let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-            let script = format!("display notification \"{}\" with title \"{}\"", esc(&body), esc(&title));
+            let script = format!(
+                "display notification \"{}\" with title \"{}\"",
+                esc(&body),
+                esc(&title)
+            );
             let _ = Command::new("osascript").args(["-e", &script]).status();
         }
         #[cfg(target_os = "windows")]
         {
             ensure_app_id();
-            let esc = |s: &str| s.replace('\'', "''").replace('<', "&lt;").replace('>', "&gt;").replace('&', "&amp;");
+            let esc = |s: &str| {
+                s.replace('\'', "''")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+                    .replace('&', "&amp;")
+            };
             let script = format!(
                 "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
                  $x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
@@ -349,7 +375,10 @@ mod tests {
             output_path(&a, Format::WebP, &m, false, &mut HashSet::new(), None),
             dir.path().join("a-converted.webp")
         );
-        assert_eq!(output_path(&a, Format::WebP, &m, true, &mut HashSet::new(), None), dir.path().join("a.webp"));
+        assert_eq!(
+            output_path(&a, Format::WebP, &m, true, &mut HashSet::new(), None),
+            dir.path().join("a.webp")
+        );
     }
 
     #[test]
@@ -373,7 +402,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("sub/deep")).unwrap();
         fs::create_dir_all(dir.path().join(".hidden")).unwrap();
-        for f in ["a.png", "b.txt", "notes.xyz", "sub/c.mp3", "sub/deep/d.json", ".hidden/e.png"] {
+        for f in [
+            "a.png",
+            "b.txt",
+            "notes.xyz",
+            "sub/c.mp3",
+            "sub/deep/d.json",
+            ".hidden/e.png",
+        ] {
             fs::write(dir.path().join(f), "x").unwrap();
         }
         let got = collect(vec![dir.path().to_path_buf()]);
@@ -400,8 +436,22 @@ mod tests {
         let mode = OutputMode::Folder(out.path().to_path_buf());
         let mut claimed = HashSet::new();
         // Same file name, different years: no "-converted" suffix, shape kept.
-        let first = output_path(&a, Format::Jpeg, &mode, false, &mut claimed, got.roots.get(&a).map(|p| p.as_path()));
-        let second = output_path(&b, Format::Jpeg, &mode, false, &mut claimed, got.roots.get(&b).map(|p| p.as_path()));
+        let first = output_path(
+            &a,
+            Format::Jpeg,
+            &mode,
+            false,
+            &mut claimed,
+            got.roots.get(&a).map(|p| p.as_path()),
+        );
+        let second = output_path(
+            &b,
+            Format::Jpeg,
+            &mode,
+            false,
+            &mut claimed,
+            got.roots.get(&b).map(|p| p.as_path()),
+        );
         assert_eq!(first, out.path().join("2023/a.jpg"));
         assert_eq!(second, out.path().join("2024/a.jpg"));
         ensure_parent(&second);

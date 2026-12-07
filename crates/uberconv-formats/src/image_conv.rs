@@ -129,7 +129,11 @@ pub(crate) fn decode(from: Format, path: &Path, ctx: &Context) -> Result<Dynamic
                 .map_err(img_err)?
         }
     };
-    Ok(if carries_exif(from) { apply_orientation(img, exif_orientation(path)) } else { img })
+    Ok(if carries_exif(from) {
+        apply_orientation(img, exif_orientation(path))
+    } else {
+        img
+    })
 }
 
 fn decode_webp(path: &Path) -> Result<DynamicImage> {
@@ -168,7 +172,10 @@ fn font_db() -> Arc<resvg::usvg::fontdb::Database> {
 /// whichever is larger.
 fn decode_svg(path: &Path, ctx: &Context) -> Result<DynamicImage> {
     let data = fs::read(path)?;
-    let options = resvg::usvg::Options { fontdb: font_db(), ..Default::default() };
+    let options = resvg::usvg::Options {
+        fontdb: font_db(),
+        ..Default::default()
+    };
     let tree = resvg::usvg::Tree::from_data(&data, &options)
         .map_err(|e| Error::failed(format!("invalid SVG: {e}")))?;
     let size = tree.size();
@@ -179,11 +186,18 @@ fn decode_svg(path: &Path, ctx: &Context) -> Result<DynamicImage> {
     }
     .min(16384.0);
     let scale = target / longest;
-    let (w, h) = ((size.width() * scale).round().max(1.0) as u32, (size.height() * scale).round().max(1.0) as u32);
+    let (w, h) = (
+        (size.width() * scale).round().max(1.0) as u32,
+        (size.height() * scale).round().max(1.0) as u32,
+    );
 
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)
         .ok_or_else(|| Error::failed("SVG is too large to render"))?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
 
     // tiny-skia is premultiplied; image formats expect straight alpha.
     let mut buf = pixmap.take();
@@ -205,24 +219,39 @@ fn decode_svg(path: &Path, ctx: &Context) -> Result<DynamicImage> {
 fn encode_webp(img: &DynamicImage, quality: u8, output: &Path) -> Result<()> {
     let (w, h) = (img.width(), img.height());
     if w > 16383 || h > 16383 {
-        return Err(Error::failed("WebP supports at most 16383 px per side. Try a smaller “Largest image size”."));
+        return Err(Error::failed(
+            "WebP supports at most 16383 px per side. Try a smaller “Largest image size”.",
+        ));
     }
     let lossless = quality >= 100;
     let memory = if img.color().has_alpha() {
         let rgba = img.to_rgba8();
         let enc = webp::Encoder::from_rgba(rgba.as_raw(), w, h);
-        if lossless { enc.encode_lossless() } else { enc.encode(quality as f32) }
+        if lossless {
+            enc.encode_lossless()
+        } else {
+            enc.encode(quality as f32)
+        }
     } else {
         let rgb = img.to_rgb8();
         let enc = webp::Encoder::from_rgb(rgb.as_raw(), w, h);
-        if lossless { enc.encode_lossless() } else { enc.encode(quality as f32) }
+        if lossless {
+            enc.encode_lossless()
+        } else {
+            enc.encode(quality as f32)
+        }
     };
     fs::write(output, &*memory)?;
     Ok(())
 }
 
 /// Resize per the options, then write `img` as `dst`.
-pub(crate) fn save_image(mut img: DynamicImage, dst: Format, output: &Path, ctx: &Context) -> Result<()> {
+pub(crate) fn save_image(
+    mut img: DynamicImage,
+    dst: Format,
+    output: &Path,
+    ctx: &Context,
+) -> Result<()> {
     let target = lookup(dst)?;
 
     let mut limit = ctx.options.image_max_dimension;
@@ -242,14 +271,16 @@ pub(crate) fn save_image(mut img: DynamicImage, dst: Format, output: &Path, ctx:
             // 10 is ~10x faster with barely visible differences.
             let out = BufWriter::new(File::create(output)?);
             let mut enc = GifEncoder::new_with_speed(out, 10);
-            enc.encode_frame(Frame::new(img.to_rgba8())).map_err(img_err)?;
+            enc.encode_frame(Frame::new(img.to_rgba8()))
+                .map_err(img_err)?;
         }
         ImageFormat::Jpeg => {
             let rgb = flatten_on_white(&img);
             let mut out = BufWriter::new(File::create(output)?);
             let quality = ctx.options.image_quality.clamp(1, 100);
             let mut enc = JpegEncoder::new_with_quality(&mut out, quality);
-            enc.encode(rgb.as_raw(), rgb.width(), rgb.height(), ColorType::Rgb8).map_err(img_err)?;
+            enc.encode(rgb.as_raw(), rgb.width(), rgb.height(), ColorType::Rgb8)
+                .map_err(img_err)?;
             out.flush()?;
         }
         ImageFormat::WebP => encode_webp(&img, ctx.options.image_quality.clamp(1, 100), output)?,

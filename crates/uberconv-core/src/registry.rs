@@ -50,7 +50,14 @@ pub struct BatchItem {
 
 impl BatchItem {
     pub fn new(input: PathBuf, output: PathBuf, from: Format, to: Format) -> Self {
-        BatchItem { input, output, from, to, cancel: None, options: None }
+        BatchItem {
+            input,
+            output,
+            from,
+            to,
+            cancel: None,
+            options: None,
+        }
     }
 }
 
@@ -112,7 +119,10 @@ impl Registry {
         for edge in converter.edges() {
             let ei = self.edges.len();
             self.adjacency.entry(edge.from).or_default().push(ei);
-            self.edges.push(IndexedEdge { edge, converter: idx });
+            self.edges.push(IndexedEdge {
+                edge,
+                converter: idx,
+            });
         }
         self.converters.push(converter);
     }
@@ -153,7 +163,12 @@ impl Registry {
             if d > *dist.get(&node).unwrap_or(&u32::MAX) {
                 continue;
             }
-            for &ei in self.adjacency.get(&node).map(|v| v.as_slice()).unwrap_or(&[]) {
+            for &ei in self
+                .adjacency
+                .get(&node)
+                .map(|v| v.as_slice())
+                .unwrap_or(&[])
+            {
                 let e = &self.edges[ei].edge;
                 if e.from.family() != e.to.family() && !(e.from == from && e.to == to) {
                     continue;
@@ -194,8 +209,13 @@ impl Registry {
     /// that goes through a heavy converter (FFmpeg) runs one at a time on its
     /// own worker, since FFmpeg is multi-threaded already. `on_event` is called
     /// on the calling thread, so it doesn't need to be `Sync`.
-    pub fn convert_batch<F>(&self, items: &[BatchItem], options: &Options, cancel: &CancelToken, mut on_event: F)
-    where
+    pub fn convert_batch<F>(
+        &self,
+        items: &[BatchItem],
+        options: &Options,
+        cancel: &CancelToken,
+        mut on_event: F,
+    ) where
         F: FnMut(usize, BatchEvent),
     {
         let plans: Vec<Option<Plan>> = items.iter().map(|it| self.plan(it.from, it.to)).collect();
@@ -206,7 +226,10 @@ impl Registry {
         for (i, plan) in plans.iter().enumerate() {
             match plan {
                 None => {
-                    let err = Error::NoPath { from: items[i].from, to: items[i].to };
+                    let err = Error::NoPath {
+                        from: items[i].from,
+                        to: items[i].to,
+                    };
                     let _ = tx.send((i, BatchEvent::Failed(err)));
                 }
                 Some(p) if p.steps.iter().any(|s| s.heavy) => heavy.push(i),
@@ -214,33 +237,36 @@ impl Registry {
             }
         }
 
-        let cores = thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        let cores = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2);
         let light_workers = cores.min(light.len());
         let (light_next, heavy_next) = (AtomicUsize::new(0), AtomicUsize::new(0));
 
-        let run = |queue: &Vec<usize>, next: &AtomicUsize, tx: mpsc::Sender<(usize, BatchEvent)>| loop {
-            let k = next.fetch_add(1, Ordering::SeqCst);
-            let Some(&i) = queue.get(k) else { break };
-            let plan = plans[i].as_ref().expect("queued items have plans");
-            let token = items[i].cancel.clone().unwrap_or_else(|| cancel.clone());
-            if cancel.is_cancelled() || token.is_cancelled() {
-                let _ = tx.send((i, BatchEvent::Failed(Error::Cancelled)));
-                continue;
-            }
-            let _ = tx.send((i, BatchEvent::Started));
-            let progress_tx = tx.clone();
-            let item_options = items[i].options.as_ref().unwrap_or(options);
-            let ctx = Context::new(item_options.clone())
-                .with_cancel(token)
-                .with_progress(move |p| {
-                    let _ = progress_tx.send((i, BatchEvent::Progress(p)));
-                });
-            let event = match self.run_plan(plan, &items[i].input, &items[i].output, &ctx) {
-                Ok(()) => BatchEvent::Done,
-                Err(e) => BatchEvent::Failed(e),
+        let run =
+            |queue: &Vec<usize>, next: &AtomicUsize, tx: mpsc::Sender<(usize, BatchEvent)>| loop {
+                let k = next.fetch_add(1, Ordering::SeqCst);
+                let Some(&i) = queue.get(k) else { break };
+                let plan = plans[i].as_ref().expect("queued items have plans");
+                let token = items[i].cancel.clone().unwrap_or_else(|| cancel.clone());
+                if cancel.is_cancelled() || token.is_cancelled() {
+                    let _ = tx.send((i, BatchEvent::Failed(Error::Cancelled)));
+                    continue;
+                }
+                let _ = tx.send((i, BatchEvent::Started));
+                let progress_tx = tx.clone();
+                let item_options = items[i].options.as_ref().unwrap_or(options);
+                let ctx = Context::new(item_options.clone())
+                    .with_cancel(token)
+                    .with_progress(move |p| {
+                        let _ = progress_tx.send((i, BatchEvent::Progress(p)));
+                    });
+                let event = match self.run_plan(plan, &items[i].input, &items[i].output, &ctx) {
+                    Ok(()) => BatchEvent::Done,
+                    Err(e) => BatchEvent::Failed(e),
+                };
+                let _ = tx.send((i, event));
             };
-            let _ = tx.send((i, event));
-        };
 
         thread::scope(|scope| {
             for _ in 0..light_workers {
@@ -286,7 +312,11 @@ impl Registry {
 
     fn run_steps(&self, plan: &Plan, input: &Path, output: &Path, ctx: &Context) -> Result<()> {
         let n = plan.steps.len();
-        let tmp = if n > 1 { Some(tempfile::tempdir()?) } else { None };
+        let tmp = if n > 1 {
+            Some(tempfile::tempdir()?)
+        } else {
+            None
+        };
         let mut current: PathBuf = input.to_path_buf();
 
         for (i, step) in plan.steps.iter().enumerate() {
@@ -305,7 +335,12 @@ impl Registry {
                 }
             }
             let sub = ctx.scaled(i as f32 / n as f32, 1.0 / n as f32);
-            let job = Job { input: &current, output: &out, from: step.from, to: step.to };
+            let job = Job {
+                input: &current,
+                output: &out,
+                from: step.from,
+                to: step.to,
+            };
             self.converters[step.converter].convert(&job, &sub)?;
             current = out;
         }
@@ -418,27 +453,45 @@ mod tests {
         for i in 0..40 {
             let input = dir.path().join(format!("f{i}.json"));
             fs::write(&input, format!("{i}")).unwrap();
-            items.push(BatchItem::new(input, dir.path().join(format!("f{i}.yaml")), Json, Yaml));
+            items.push(BatchItem::new(
+                input,
+                dir.path().join(format!("f{i}.yaml")),
+                Json,
+                Yaml,
+            ));
         }
         // one impossible job
-        items.push(BatchItem::new(dir.path().join("x.json"), dir.path().join("x.csv"), Json, Csv));
+        items.push(BatchItem::new(
+            dir.path().join("x.json"),
+            dir.path().join("x.csv"),
+            Json,
+            Csv,
+        ));
 
         let done = Mutex::new(HashMap::new());
-        r.convert_batch(&items, &Options::default(), &CancelToken::new(), |i, ev| match ev {
-            BatchEvent::Started | BatchEvent::Progress(_) => {}
-            BatchEvent::Done => {
-                done.lock().unwrap().insert(i, true);
-            }
-            BatchEvent::Failed(_) => {
-                done.lock().unwrap().insert(i, false);
-            }
-        });
+        r.convert_batch(
+            &items,
+            &Options::default(),
+            &CancelToken::new(),
+            |i, ev| match ev {
+                BatchEvent::Started | BatchEvent::Progress(_) => {}
+                BatchEvent::Done => {
+                    done.lock().unwrap().insert(i, true);
+                }
+                BatchEvent::Failed(_) => {
+                    done.lock().unwrap().insert(i, false);
+                }
+            },
+        );
         let done = done.into_inner().unwrap();
         assert_eq!(done.len(), 41);
         assert!((0..40).all(|i| done[&i]));
         assert!(!done[&40]);
         for i in 0..40 {
-            assert_eq!(fs::read_to_string(dir.path().join(format!("f{i}.yaml"))).unwrap(), i.to_string());
+            assert_eq!(
+                fs::read_to_string(dir.path().join(format!("f{i}.yaml"))).unwrap(),
+                i.to_string()
+            );
         }
     }
 
@@ -487,7 +540,10 @@ mod tests {
         r.register(Box::new(Copy(vec![e(Json, Csv, Cost::lossless(5))])));
         let ctx = Context::default();
         ctx.cancel.cancel();
-        assert!(matches!(r.convert(&input, &output, Json, Csv, &ctx), Err(Error::Cancelled)));
+        assert!(matches!(
+            r.convert(&input, &output, Json, Csv, &ctx),
+            Err(Error::Cancelled)
+        ));
         assert!(!output.exists());
     }
 }

@@ -30,11 +30,18 @@ impl Converter for DataConverter {
 
     fn convert(&self, job: &Job<'_>, ctx: &Context) -> Result<()> {
         // JSON <-> YAML never needs the whole document in memory: stream it.
-        if matches!((job.from, job.to), (Format::Json, Format::Yaml) | (Format::Yaml, Format::Json)) {
+        if matches!(
+            (job.from, job.to),
+            (Format::Json, Format::Yaml) | (Format::Yaml, Format::Json)
+        ) {
             return stream_transcode(job, ctx);
         }
-        let text = fs::read_to_string(job.input)
-            .map_err(|e| Error::failed(format!("could not read {} as UTF-8 text: {e}", job.input.display())))?;
+        let text = fs::read_to_string(job.input).map_err(|e| {
+            Error::failed(format!(
+                "could not read {} as UTF-8 text: {e}",
+                job.input.display()
+            ))
+        })?;
         ctx.report(0.3);
         let value = read_value(job.from, &text)?;
         ctx.report(0.6);
@@ -57,12 +64,18 @@ fn stream_transcode(job: &Job<'_>, ctx: &Context) -> Result<()> {
     if job.from == Format::Json {
         let mut de = serde_json::Deserializer::from_reader(reader);
         let mut ser = serde_yaml::Serializer::new(&mut out);
-        serde_transcode::transcode(&mut de, &mut ser).map_err(|e| Error::failed(format!("invalid JSON: {e}")))?;
-        de.end().map_err(|e| Error::failed(format!("invalid JSON: {e}")))?;
+        serde_transcode::transcode(&mut de, &mut ser)
+            .map_err(|e| Error::failed(format!("invalid JSON: {e}")))?;
+        de.end()
+            .map_err(|e| Error::failed(format!("invalid JSON: {e}")))?;
     } else {
         let de = serde_yaml::Deserializer::from_reader(reader);
-        let mut ser = serde_json::Serializer::with_formatter(&mut out, serde_json::ser::PrettyFormatter::new());
-        serde_transcode::transcode(de, &mut ser).map_err(|e| Error::failed(format!("invalid YAML: {e}")))?;
+        let mut ser = serde_json::Serializer::with_formatter(
+            &mut out,
+            serde_json::ser::PrettyFormatter::new(),
+        );
+        serde_transcode::transcode(de, &mut ser)
+            .map_err(|e| Error::failed(format!("invalid YAML: {e}")))?;
         out.write_all(b"\n")?;
     }
     out.flush()?;
@@ -73,9 +86,15 @@ fn stream_transcode(job: &Job<'_>, ctx: &Context) -> Result<()> {
 pub fn read_value(format: Format, text: &str) -> Result<Value> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match format {
-        Format::Json => serde_json::from_str(text).map_err(|e| Error::failed(format!("invalid JSON: {e}"))),
-        Format::Yaml => serde_yaml::from_str(text).map_err(|e| Error::failed(format!("invalid YAML: {e}"))),
-        Format::Toml => toml::from_str(text).map_err(|e| Error::failed(format!("invalid TOML: {e}"))),
+        Format::Json => {
+            serde_json::from_str(text).map_err(|e| Error::failed(format!("invalid JSON: {e}")))
+        }
+        Format::Yaml => {
+            serde_yaml::from_str(text).map_err(|e| Error::failed(format!("invalid YAML: {e}")))
+        }
+        Format::Toml => {
+            toml::from_str(text).map_err(|e| Error::failed(format!("invalid TOML: {e}")))
+        }
         Format::Csv => csv_to_value(text),
         other => Err(Error::UnknownFormat(other.name().into())),
     }
@@ -84,17 +103,25 @@ pub fn read_value(format: Format, text: &str) -> Result<Value> {
 pub fn write_value(format: Format, value: &Value) -> Result<String> {
     match format {
         Format::Json => {
-            let mut s = serde_json::to_string_pretty(value).map_err(|e| Error::failed(e.to_string()))?;
+            let mut s =
+                serde_json::to_string_pretty(value).map_err(|e| Error::failed(e.to_string()))?;
             s.push('\n');
             Ok(s)
         }
-        Format::Yaml => serde_yaml::to_string(value).map_err(|e| Error::failed(format!("YAML: {e}"))),
+        Format::Yaml => {
+            serde_yaml::to_string(value).map_err(|e| Error::failed(format!("YAML: {e}")))
+        }
         Format::Toml => {
             if !value.is_object() {
-                return Err(Error::failed("TOML needs a table (object) at the top level"));
+                return Err(Error::failed(
+                    "TOML needs a table (object) at the top level",
+                ));
             }
-            toml::to_string_pretty(value)
-                .map_err(|e| Error::failed(format!("TOML can't represent this data (nulls are not allowed): {e}")))
+            toml::to_string_pretty(value).map_err(|e| {
+                Error::failed(format!(
+                    "TOML can't represent this data (nulls are not allowed): {e}"
+                ))
+            })
         }
         Format::Csv => value_to_csv(value),
         other => Err(Error::UnknownFormat(other.name().into())),
@@ -127,7 +154,9 @@ fn infer(cell: &str) -> Value {
 }
 
 fn csv_to_value(text: &str) -> Result<Value> {
-    let mut rdr = csv::ReaderBuilder::new().flexible(true).from_reader(text.as_bytes());
+    let mut rdr = csv::ReaderBuilder::new()
+        .flexible(true)
+        .from_reader(text.as_bytes());
     let headers: Vec<String> = rdr
         .headers()
         .map_err(|e| Error::failed(format!("invalid CSV: {e}")))?
@@ -139,7 +168,10 @@ fn csv_to_value(text: &str) -> Result<Value> {
         let rec = rec.map_err(|e| Error::failed(format!("invalid CSV: {e}")))?;
         let mut obj = Map::new();
         for (i, cell) in rec.iter().enumerate() {
-            let key = headers.get(i).cloned().unwrap_or_else(|| format!("column{}", i + 1));
+            let key = headers
+                .get(i)
+                .cloned()
+                .unwrap_or_else(|| format!("column{}", i + 1));
             obj.insert(key, infer(cell));
         }
         rows.push(Value::Object(obj));
@@ -160,7 +192,11 @@ fn value_to_csv(value: &Value) -> Result<String> {
     let rows: Vec<&Value> = match value {
         Value::Array(a) => a.iter().collect(),
         Value::Object(_) => vec![value],
-        _ => return Err(Error::failed("CSV output needs an array or object at the top level")),
+        _ => {
+            return Err(Error::failed(
+                "CSV output needs an array or object at the top level",
+            ))
+        }
     };
     let csv_err = |e: csv::Error| Error::failed(format!("CSV: {e}"));
     let mut wtr = csv::Writer::from_writer(Vec::new());
@@ -178,7 +214,10 @@ fn value_to_csv(value: &Value) -> Result<String> {
         wtr.write_record(&headers).map_err(csv_err)?;
         for r in &rows {
             let o = r.as_object().unwrap();
-            let rec: Vec<String> = headers.iter().map(|h| o.get(h).map(cell).unwrap_or_default()).collect();
+            let rec: Vec<String> = headers
+                .iter()
+                .map(|h| o.get(h).map(cell).unwrap_or_default())
+                .collect();
             wtr.write_record(&rec).map_err(csv_err)?;
         }
     } else if rows.iter().all(|r| r.is_array()) {
@@ -202,7 +241,11 @@ mod tests {
 
     #[test]
     fn csv_roundtrip_keeps_types_and_ids() {
-        let v = read_value(Format::Csv, "id,name,score,zip\n1,Ann,9.5,00501\n2,Bo,10,02134\n").unwrap();
+        let v = read_value(
+            Format::Csv,
+            "id,name,score,zip\n1,Ann,9.5,00501\n2,Bo,10,02134\n",
+        )
+        .unwrap();
         assert_eq!(v[0]["id"], 1);
         assert_eq!(v[0]["score"], 9.5);
         assert_eq!(v[0]["zip"], "00501");

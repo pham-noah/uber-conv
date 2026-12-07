@@ -90,9 +90,21 @@ fn pdf_to_image(job: &Job<'_>, ctx: &Context) -> Result<()> {
 
     if all_pages {
         // Pages 2..n land beside page 1, zero-padded so they sort in order.
-        let stem = job.output.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let ext = job.output.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
-        let dir = job.output.parent().map(Path::to_path_buf).unwrap_or_default();
+        let stem = job
+            .output
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let ext = job
+            .output
+            .extension()
+            .map(|e| e.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let dir = job
+            .output
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
         for n in 2..=page_count {
             ctx.cancel.check()?;
             let rendered = catch_unwind(AssertUnwindSafe(|| render_page(&pdf, n, max_dim)))
@@ -107,12 +119,21 @@ fn pdf_to_image(job: &Job<'_>, ctx: &Context) -> Result<()> {
 }
 
 fn open_pdf(data: Vec<u8>) -> Result<hayro::hayro_syntax::Pdf> {
-    hayro::hayro_syntax::Pdf::new(data)
-        .map_err(|e| Error::failed(format!("could not open the PDF (encrypted or damaged?): {e:?}")))
+    hayro::hayro_syntax::Pdf::new(data).map_err(|e| {
+        Error::failed(format!(
+            "could not open the PDF (encrypted or damaged?): {e:?}"
+        ))
+    })
 }
 
-fn render_page(pdf: &hayro::hayro_syntax::Pdf, page_number: usize, max_dim: Option<u32>) -> Result<DynamicImage> {
-    use hayro::{hayro_interpret::InterpreterSettings, PixmapSettings, RenderCache, RenderSettings};
+fn render_page(
+    pdf: &hayro::hayro_syntax::Pdf,
+    page_number: usize,
+    max_dim: Option<u32>,
+) -> Result<DynamicImage> {
+    use hayro::{
+        hayro_interpret::InterpreterSettings, PixmapSettings, RenderCache, RenderSettings,
+    };
 
     let pages = pdf.pages();
     let page = pages.get(page_number - 1).ok_or_else(|| {
@@ -186,7 +207,14 @@ fn jpeg_passthrough(path: &Path) -> Option<Embedded> {
         ColorType::Rgb8 => "/DeviceRGB",
         _ => return None,
     };
-    Some(Embedded { width, height, color_space, filter: "/Filter /DCTDecode", data: fs::read(path).ok()?, soft_mask: None })
+    Some(Embedded {
+        width,
+        height,
+        color_space,
+        filter: "/Filter /DCTDecode",
+        data: fs::read(path).ok()?,
+        soft_mask: None,
+    })
 }
 
 fn embed_pixels(img: DynamicImage) -> Result<Embedded> {
@@ -200,8 +228,19 @@ fn embed_pixels(img: DynamicImage) -> Result<Embedded> {
         rgb.extend_from_slice(&p.0[..3]);
         alpha.push(p.0[3]);
     }
-    let soft_mask = if has_alpha && alpha.iter().any(|&a| a != 255) { Some(zlib(&alpha)?) } else { None };
-    Ok(Embedded { width, height, color_space: "/DeviceRGB", filter: "/Filter /FlateDecode", data: zlib(&rgb)?, soft_mask })
+    let soft_mask = if has_alpha && alpha.iter().any(|&a| a != 255) {
+        Some(zlib(&alpha)?)
+    } else {
+        None
+    };
+    Ok(Embedded {
+        width,
+        height,
+        color_space: "/DeviceRGB",
+        filter: "/Filter /FlateDecode",
+        data: zlib(&rgb)?,
+        soft_mask,
+    })
 }
 
 fn image_to_pdf(job: &Job<'_>, ctx: &Context) -> Result<()> {
@@ -236,13 +275,23 @@ pub fn images_to_pdf(inputs: &[PathBuf], output: &Path, ctx: &Context) -> Result
     let mut pages = Vec::with_capacity(inputs.len());
     for (i, path) in inputs.iter().enumerate() {
         ctx.cancel.check()?;
-        let from = Format::from_path(path)
-            .ok_or_else(|| Error::failed(format!("{}: can't tell the input format from its extension", path.display())))?;
+        let from = Format::from_path(path).ok_or_else(|| {
+            Error::failed(format!(
+                "{}: can't tell the input format from its extension",
+                path.display()
+            ))
+        })?;
         if from.family() != Family::Image && from != Format::Pdf {
-            return Err(Error::failed(format!("{}: only images (and PDF pages) can go into a PDF", path.display())));
+            return Err(Error::failed(format!(
+                "{}: only images (and PDF pages) can go into a PDF",
+                path.display()
+            )));
         }
         if from == Format::Pdf {
-            return Err(Error::failed(format!("{}: combining PDFs is not supported yet", path.display())));
+            return Err(Error::failed(format!(
+                "{}: combining PDFs is not supported yet",
+                path.display()
+            )));
         }
         pages.push(embed_one(from, path, ctx)?);
         ctx.report((i + 1) as f32 / (inputs.len() + 1) as f32);
@@ -302,7 +351,12 @@ fn build_pdf(images: &[Embedded]) -> Vec<u8> {
     object(
         &mut out,
         &mut offsets,
-        format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), images.len()).as_bytes(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            images.len()
+        )
+        .as_bytes(),
     );
 
     for (i, img) in images.iter().enumerate() {
@@ -317,9 +371,17 @@ fn build_pdf(images: &[Embedded]) -> Vec<u8> {
             .as_bytes(),
         );
         let content = format!("q {pt_w:.2} 0 0 {pt_h:.2} 0 0 cm /Im0 Do Q");
-        object(&mut out, &mut offsets, &stream(String::new(), content.as_bytes()));
+        object(
+            &mut out,
+            &mut offsets,
+            &stream(String::new(), content.as_bytes()),
+        );
 
-        let smask = if smask_id.is_some() { format!(" /SMask {} 0 R", smask_id.unwrap()) } else { String::new() };
+        let smask = if smask_id.is_some() {
+            format!(" /SMask {} 0 R", smask_id.unwrap())
+        } else {
+            String::new()
+        };
         object(
             &mut out,
             &mut offsets,
@@ -348,7 +410,9 @@ fn build_pdf(images: &[Embedded]) -> Vec<u8> {
     object(&mut out, &mut offsets, b"<< /Producer (uberconv) >>");
 
     let xref_at = out.len();
-    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes(),
+    );
     for off in &offsets {
         out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
     }

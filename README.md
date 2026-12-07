@@ -68,6 +68,12 @@ the same everywhere.
   clobber existing outputs stops and tells you how many, instead of just doing it.
 * **The queue survives closing the window** (staged in `session.json` beside the
   settings; finished rows are left out — the converted file is the record).
+* **Watch a folder**: pick one in settings and anything that lands in it is
+  queued and converted as it arrives, with the same default target a dropped file
+  would get — a screenshots folder that keeps turning into JPEGs without you.
+  A teal *Watching a folder* pill in the header says it is on; *Off* stops it and
+  forgets the folder. Outputs the app writes itself are never picked up again, so
+  watching the folder you also write into cannot loop.
 * **Presets**: `Web` (1600 px, q82), `Lossless` and `Email` are built in; the
   current numbers can be saved as your own chip, and applied to everything in
   the queue with one click.

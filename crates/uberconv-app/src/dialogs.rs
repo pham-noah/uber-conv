@@ -97,7 +97,9 @@ pub fn folder_of(path: &Path) -> Option<PathBuf> {
 
 /// A folder that exists for the first launch: the desktop, else home.
 pub fn first_folder() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)?;
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)?;
     let desktop = home.join("Desktop");
     Some(if desktop.is_dir() { desktop } else { home })
 }

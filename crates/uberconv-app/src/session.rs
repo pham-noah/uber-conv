@@ -31,8 +31,12 @@ pub struct Entry {
 impl Session {
     /// The queue as it was left, minus anything deleted in the meantime.
     pub fn load() -> Self {
-        let Some(path) = Self::path() else { return Self::default() };
-        let Ok(text) = fs::read_to_string(&path) else { return Self::default() };
+        let Some(path) = Self::path() else {
+            return Self::default();
+        };
+        let Ok(text) = fs::read_to_string(&path) else {
+            return Self::default();
+        };
         let mut session: Session = serde_json::from_str(&text).unwrap_or_default();
         // A stale file (moved, deleted, on an unplugged drive) would fail at
         // convert time; drop it here instead of staging a guaranteed error.
@@ -45,7 +49,9 @@ impl Session {
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
         }
-        let Ok(json) = serde_json::to_string(self) else { return };
+        let Ok(json) = serde_json::to_string(self) else {
+            return;
+        };
         // Written aside then renamed, so a crash mid-write cannot leave a
         // half-written queue that fails to parse on the next launch.
         let tmp = path.with_extension("json.tmp");
@@ -94,7 +100,6 @@ fn config_dir() -> Option<PathBuf> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,8 +109,14 @@ mod tests {
         let text = r#"{"items":[{"path":"C:/a/one.png","targets":["jpg","pdf"],"save_as":"C:/out/x.jpg"}]}"#;
         let s: Session = serde_json::from_str(text).unwrap();
         assert_eq!(s.items.len(), 1);
-        assert_eq!(s.items[0].targets, vec!["jpg".to_string(), "pdf".to_string()]);
-        assert_eq!(s.items[0].save_as.as_deref(), Some(std::path::Path::new("C:/out/x.jpg")));
+        assert_eq!(
+            s.items[0].targets,
+            vec!["jpg".to_string(), "pdf".to_string()]
+        );
+        assert_eq!(
+            s.items[0].save_as.as_deref(),
+            Some(std::path::Path::new("C:/out/x.jpg"))
+        );
         let back: Session = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.items[0].targets, s.items[0].targets);
     }

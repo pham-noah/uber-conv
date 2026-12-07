@@ -62,7 +62,9 @@ pub fn carry(from: Format, to: Format, input: &Path, output: &Path) {
     if !matches!(to, Format::Jpeg | Format::Png | Format::WebP) {
         return;
     }
-    let Some(meta) = read(from, input) else { return };
+    let Some(meta) = read(from, input) else {
+        return;
+    };
     let _ = write(to, output, &meta);
 }
 
@@ -186,18 +188,34 @@ fn reset_orientation(exif: &mut [u8]) -> bool {
     };
     let u16_at = |b: &[u8], i: usize| -> Option<u16> {
         let s: [u8; 2] = b.get(i..i + 2)?.try_into().ok()?;
-        Some(if le { u16::from_le_bytes(s) } else { u16::from_be_bytes(s) })
+        Some(if le {
+            u16::from_le_bytes(s)
+        } else {
+            u16::from_be_bytes(s)
+        })
     };
     let u32_at = |b: &[u8], i: usize| -> Option<u32> {
         let s: [u8; 4] = b.get(i..i + 4)?.try_into().ok()?;
-        Some(if le { u32::from_le_bytes(s) } else { u32::from_be_bytes(s) })
+        Some(if le {
+            u32::from_le_bytes(s)
+        } else {
+            u32::from_be_bytes(s)
+        })
     };
-    let Some(ifd0) = u32_at(tiff, 4).map(|v| v as usize) else { return false };
-    let Some(count) = u16_at(tiff, ifd0).map(|v| v as usize) else { return false };
+    let Some(ifd0) = u32_at(tiff, 4).map(|v| v as usize) else {
+        return false;
+    };
+    let Some(count) = u16_at(tiff, ifd0).map(|v| v as usize) else {
+        return false;
+    };
     for n in 0..count {
         let at = ifd0 + 2 + n * 12;
         if u16_at(tiff, at) == Some(0x0112) {
-            let v = if le { 1u16.to_le_bytes() } else { 1u16.to_be_bytes() };
+            let v = if le {
+                1u16.to_le_bytes()
+            } else {
+                1u16.to_be_bytes()
+            };
             if at + 10 > tiff.len() {
                 return false;
             }
@@ -221,7 +239,9 @@ fn read_png(bytes: &[u8]) -> Meta {
                     let rest = &data[nul + 1..];
                     if rest.len() > 1 && rest[0] == 0 {
                         let mut raw = Vec::new();
-                        if ZlibDecoder::new(&rest[1..]).read_to_end(&mut raw).is_ok() && !raw.is_empty() {
+                        if ZlibDecoder::new(&rest[1..]).read_to_end(&mut raw).is_ok()
+                            && !raw.is_empty()
+                        {
                             meta.icc = Some(raw);
                         }
                     }
@@ -323,7 +343,8 @@ fn read_webp(bytes: &[u8]) -> Meta {
     let mut i = 12usize;
     while i + 8 <= bytes.len() {
         let kind = &bytes[i..i + 4];
-        let len = u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]) as usize;
+        let len =
+            u32::from_le_bytes([bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]]) as usize;
         let start = i + 8;
         if start + len > bytes.len() {
             break;
@@ -358,14 +379,26 @@ fn read_tiff(bytes: &[u8]) -> Meta {
     };
     let u16_at = |i: usize| -> Option<u16> {
         let s: [u8; 2] = bytes.get(i..i + 2)?.try_into().ok()?;
-        Some(if le { u16::from_le_bytes(s) } else { u16::from_be_bytes(s) })
+        Some(if le {
+            u16::from_le_bytes(s)
+        } else {
+            u16::from_be_bytes(s)
+        })
     };
     let u32_at = |i: usize| -> Option<u32> {
         let s: [u8; 4] = bytes.get(i..i + 4)?.try_into().ok()?;
-        Some(if le { u32::from_le_bytes(s) } else { u32::from_be_bytes(s) })
+        Some(if le {
+            u32::from_le_bytes(s)
+        } else {
+            u32::from_be_bytes(s)
+        })
     };
-    let Some(ifd0) = u32_at(4).map(|v| v as usize) else { return meta };
-    let Some(count) = u16_at(ifd0).map(|v| v as usize) else { return meta };
+    let Some(ifd0) = u32_at(4).map(|v| v as usize) else {
+        return meta;
+    };
+    let Some(count) = u16_at(ifd0).map(|v| v as usize) else {
+        return meta;
+    };
     for n in 0..count {
         let at = ifd0 + 2 + n * 12;
         // 34675 = InterColorProfile: LONG(4)/UNDEFINED(7), count = byte length.
@@ -389,7 +422,9 @@ mod tests {
     #[test]
     fn jpeg_segment_walk_stops_at_scan() {
         // SOI, APP0 (len 6), SOS, then entropy data that looks like a marker.
-        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x06, 0x00, 0x01, 0xFF, 0xDA, 0x00, 0x02, 0xFF, 0xE2];
+        let mut jpg = vec![
+            0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x06, 0x00, 0x01, 0xFF, 0xDA, 0x00, 0x02, 0xFF, 0xE2,
+        ];
         jpg.extend_from_slice(b"junk");
         let segs = jpeg_segments(&jpg);
         assert_eq!(segs.len(), 1);
@@ -402,7 +437,9 @@ mod tests {
         // A tiny PNG whose only interesting feature is an iCCP chunk.
         let profile: Vec<u8> = (0..600u16).map(|i| (i % 251) as u8).collect();
         let mut packed = Vec::new();
-        ZlibEncoder::new(&mut packed, Compression::fast()).write_all(&profile).unwrap();
+        ZlibEncoder::new(&mut packed, Compression::fast())
+            .write_all(&profile)
+            .unwrap();
         let (dir_p, src) = (dir.path(), dir.path().join("src.png"));
         let _ = dir_p;
         let mut data = b"ICC Profile\0".to_vec();
@@ -413,7 +450,8 @@ mod tests {
 
         let img = image::RgbImage::from_pixel(4, 4, image::Rgb([10, 20, 30]));
         let mut png = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
         let mut with_icc = png[..33].to_vec();
         with_icc.extend_from_slice(&chunks);
         with_icc.extend_from_slice(&png[33..]);
@@ -424,9 +462,17 @@ mod tests {
 
         // ...and it lands intact in a freshly encoded JPEG.
         let jpg = dir.path().join("out.jpg");
-        img.write_to(&mut std::io::Cursor::new(Vec::new()), image::ImageFormat::Jpeg).ok();
+        img.write_to(
+            &mut std::io::Cursor::new(Vec::new()),
+            image::ImageFormat::Jpeg,
+        )
+        .ok();
         let mut buf = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Jpeg).unwrap();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut buf),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
         fs::write(&jpg, buf).unwrap();
         write(Format::Jpeg, &jpg, &meta).unwrap();
         assert_eq!(read(Format::Jpeg, &jpg).unwrap().icc.unwrap(), profile);
@@ -434,7 +480,8 @@ mod tests {
         // ...and back into a PNG.
         let back = dir.path().join("back.png");
         let mut buf = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png).unwrap();
+        img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+            .unwrap();
         fs::write(&back, buf).unwrap();
         write(Format::Png, &back, &meta).unwrap();
         assert_eq!(read(Format::Png, &back).unwrap().icc.unwrap(), profile);

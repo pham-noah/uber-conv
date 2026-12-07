@@ -1,19 +1,26 @@
 //! Application state and behaviour (rendering lives in `views.rs`).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 
-use gpui::{px, ClipboardItem, Context, FocusHandle, ListAlignment, ListState, ScrollHandle, SharedString, Window};
-use uberconv_core::{BatchEvent, BatchItem, CancelToken, Context as CoreContext, Error, Family, Format, Options, Registry};
+use gpui::{
+    px, ClipboardItem, Context, FocusHandle, ListAlignment, ListState, ScrollHandle, SharedString,
+    Window,
+};
+use uberconv_core::{
+    BatchEvent, BatchItem, CancelToken, Context as CoreContext, Error, Family, Format, Options,
+    Registry,
+};
 
 use crate::{
     dialogs, files, session,
     settings::{OutputMode, Settings, ThemeChoice},
+    watch,
 };
 
 #[derive(Clone)]
@@ -22,7 +29,10 @@ pub enum State {
     /// In the batch, waiting for a free worker.
     Queued,
     Running(f32),
-    Done { out: PathBuf, out_size: Option<u64> },
+    Done {
+        out: PathBuf,
+        out_size: Option<u64>,
+    },
     Failed(String),
     Cancelled,
 }
@@ -70,8 +80,10 @@ impl Item {
         matches!(self.state, State::Queued | State::Running(_))
     }
     pub fn can_start(&self) -> bool {
-        matches!(self.state, State::Ready | State::Failed(_) | State::Cancelled)
-            && self.from.is_some()
+        matches!(
+            self.state,
+            State::Ready | State::Failed(_) | State::Cancelled
+        ) && self.from.is_some()
             && !self.selected.is_empty()
     }
     /// The first chosen format — what the row's options panel configures.
@@ -126,11 +138,18 @@ impl Item {
             let msg = if errors.len() == 1 {
                 first.clone()
             } else {
-                format!("{} of {} outputs failed · {first}", errors.len(), self.parts.len())
+                format!(
+                    "{} of {} outputs failed · {first}",
+                    errors.len(),
+                    self.parts.len()
+                )
             };
             State::Failed(msg)
         } else if done == self.parts.len() {
-            State::Done { out: first_out.unwrap_or_default(), out_size: size_known.then_some(out_size) }
+            State::Done {
+                out: first_out.unwrap_or_default(),
+                out_size: size_known.then_some(out_size),
+            }
         } else if cancelled > 0 {
             State::Cancelled
         } else {
@@ -141,7 +160,10 @@ impl Item {
         }
     }
     pub fn name(&self) -> String {
-        self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default()
     }
 }
 
@@ -162,7 +184,10 @@ impl Relevant {
         Relevant {
             quality: matches!(to, Some(Jpeg | WebP | Avif)),
             size: to_image,
-            bitrate: matches!(to, Some(Mp3 | Ogg | Opus | M4a | Aac | Mp4 | Mkv | Mov | WebM | Avi)),
+            bitrate: matches!(
+                to,
+                Some(Mp3 | Ogg | Opus | M4a | Aac | Mp4 | Mkv | Mov | WebM | Avi)
+            ),
             crf: matches!(to, Some(Mp4 | Mkv | Mov | WebM | Avi)),
             page: item.from == Some(Pdf) && to_image,
         }
@@ -284,6 +309,13 @@ pub struct ConverterApp {
     pub picked: Option<u64>,
     last_size: Option<(f32, f32)>,
     last_saved: Instant,
+    /// Live folder watch, when one is running.
+    pub watch: Option<watch::Watch>,
+    /// Outputs this app wrote, so the watcher never converts its own results
+    /// (a watch on the source folder would otherwise loop for ever).
+    own_outputs: Arc<Mutex<HashSet<String>>>,
+    /// Watched files that arrived while a batch was running, run when it ends.
+    watch_pending: VecDeque<u64>,
 }
 
 impl ConverterApp {
@@ -327,6 +359,16 @@ impl ConverterApp {
             picked: None,
             last_size: None,
             last_saved: Instant::now(),
+            watch: None,
+            own_outputs: Arc::new(Mutex::new(HashSet::new())),
+            watch_pending: VecDeque::new(),
+        }
+    }
+
+    /// Resume the saved watch (called once the entity exists, so it can spawn).
+    pub fn resume_watch(&mut self, cx: &mut Context<Self>) {
+        if self.settings.watch.is_some() {
+            self.start_watch(cx);
         }
     }
 
@@ -336,7 +378,9 @@ impl ConverterApp {
     /// only exists once a frame has been laid out shows up.
     pub fn refresh_soon(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(60)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(60))
+                .await;
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -436,7 +480,11 @@ impl ConverterApp {
         self.notice_seq += 1;
         let seq = self.notice_seq;
         self.notice = Some(Notice { msg, seq, undo });
-        let lifetime = if undo { Duration::from_secs(8) } else { Duration::from_secs(4) };
+        let lifetime = if undo {
+            Duration::from_secs(8)
+        } else {
+            Duration::from_secs(4)
+        };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(lifetime).await;
             let _ = this.update(cx, |this, cx| {
@@ -471,10 +519,123 @@ impl ConverterApp {
 
     // ───────────── settings panel ─────────────
 
+    // ───────────────────────── watch folder ─────────────────────────
+
+    /// Pick a folder to watch and start watching it. Files that land there are
+    /// queued and converted exactly as if they had been dropped on the window.
+    pub fn choose_watch_folder(&mut self, cx: &mut Context<Self>) {
+        let start = self
+            .settings
+            .watch
+            .clone()
+            .or_else(|| self.settings.last_dir.clone())
+            .or_else(dialogs::first_folder);
+        let rx = dialogs::pick_folder(start);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(dir)) = rx.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    this.settings.watch = Some(dir.clone());
+                    this.settings.save();
+                    this.start_watch(cx);
+                    this.flash(format!("Watching {}", dir.display()), true, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Stop watching and forget the folder.
+    pub fn stop_watch(&mut self, cx: &mut Context<Self>) {
+        self.watch = None;
+        self.watch_pending.clear();
+        self.tweak(cx, |s| s.watch = None);
+    }
+
+    /// Start (or restart) the watcher for `settings.watch`, if one is set.
+    pub fn start_watch(&mut self, cx: &mut Context<Self>) {
+        self.watch = None;
+        self.watch_pending.clear();
+        let Some(dir) = self.settings.watch.clone() else {
+            return;
+        };
+        match watch::start(&dir) {
+            Ok(w) => {
+                let rx = w.rx.clone();
+                self.watch = Some(w);
+                cx.spawn(async move |this, cx| {
+                    while let Ok(path) = rx.recv().await {
+                        // Let a copy finish: a create plus a modify event arrive per
+                        // file, and the writer may still be on it.
+                        cx.background_executor()
+                            .timer(Duration::from_millis(350))
+                            .await;
+                        let alive = this.update(cx, |this, cx| {
+                            this.on_watched(path, cx);
+                            this.watch.is_some()
+                        });
+                        if !matches!(alive, Ok(true)) {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(e) => {
+                let msg = format!("Cannot watch {}: {e}", dir.display());
+                self.flash(msg, false, cx);
+            }
+        }
+    }
+
+    /// A file appeared in the watched folder.
+    fn on_watched(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if !watch::wanted(&path) {
+            return;
+        }
+        // Our own output must never come back round as a new input.
+        if self
+            .own_outputs
+            .lock()
+            .is_ok_and(|set| set.contains(&watch::key(&path)))
+        {
+            return;
+        }
+        if self.items.iter().any(|i| i.path == path) {
+            return;
+        }
+        let before = self.items.len();
+        self.add_paths(vec![path], cx);
+        let Some(id) = (self.items.len() > before).then(|| self.items[self.items.len() - 1].id)
+        else {
+            return;
+        };
+        if self.busy {
+            self.watch_pending.push_back(id);
+        } else {
+            self.start(Some(id), cx);
+        }
+    }
+
+    /// Run a file that arrived while a batch was in flight.
+    fn pump_watch(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        while let Some(id) = self.watch_pending.pop_front() {
+            if self.items.iter().any(|i| i.id == id && i.can_start()) {
+                self.start(Some(id), cx);
+                break;
+            }
+        }
+    }
+
     pub fn toggle_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings_open {
             self.settings_open = false;
-        } else if self.settings_closed_at.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
+        } else if self
+            .settings_closed_at
+            .is_none_or(|t| t.elapsed() > Duration::from_millis(250))
+        {
             // (A click on the gear while the panel is open first triggers the
             // panel's click-outside handler; don't immediately reopen it.)
             self.settings_open = true;
@@ -542,7 +703,9 @@ impl ConverterApp {
         let entries = session.items;
         self.add_paths(entries.iter().map(|e| e.path.clone()).collect(), cx);
         for entry in &entries {
-            let Some(ix) = self.items.iter().position(|i| i.path == entry.path) else { continue };
+            let Some(ix) = self.items.iter().position(|i| i.path == entry.path) else {
+                continue;
+            };
             let item = &mut self.items[ix];
             let picked: Vec<Format> = entry
                 .targets
@@ -557,7 +720,14 @@ impl ConverterApp {
         }
         let n = self.items.len();
         self.rebuild_visible();
-        self.flash(format!("Picked up where you left off — {n} file{} waiting", if n == 1 { "" } else { "s" }), false, cx);
+        self.flash(
+            format!(
+                "Picked up where you left off — {n} file{} waiting",
+                if n == 1 { "" } else { "s" }
+            ),
+            false,
+            cx,
+        );
     }
 
     pub fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
@@ -572,7 +742,11 @@ impl ConverterApp {
         let truncated = got.truncated;
         let from_folders = got.from_folders;
 
-        for (path, root) in got.files.iter().map(|p| (p.clone(), got.roots.get(p).cloned())) {
+        for (path, root) in got
+            .files
+            .iter()
+            .map(|p| (p.clone(), got.roots.get(p).cloned()))
+        {
             if !seen.insert(path.clone()) {
                 dupes += 1;
                 continue;
@@ -582,7 +756,12 @@ impl ConverterApp {
             }
             let from = Format::from_path(&path);
             let targets = from
-                .map(|f| targets_cache.entry(f).or_insert_with(|| self.registry.reachable_from(f)).clone())
+                .map(|f| {
+                    targets_cache
+                        .entry(f)
+                        .or_insert_with(|| self.registry.reachable_from(f))
+                        .clone()
+                })
                 .unwrap_or_default();
             // Default to a sibling format (PNG -> JPEG, MP4 -> MKV), else the first option.
             let target = from
@@ -608,7 +787,13 @@ impl ConverterApp {
                 dims: None,
             });
             if from.is_some_and(|f| f.family() == Family::Image) {
-                probe.push((self.next_id, self.items.last().map(|i| i.path.clone()).unwrap_or_default()));
+                probe.push((
+                    self.next_id,
+                    self.items
+                        .last()
+                        .map(|i| i.path.clone())
+                        .unwrap_or_default(),
+                ));
             }
             self.next_id += 1;
         }
@@ -631,7 +816,10 @@ impl ConverterApp {
             msg.push_str(&format!(" · {dupes} already in the queue"));
         }
         if truncated {
-            msg.push_str(&format!(" · stopped at {} files, the rest of the folder was not read", files::MAX_FILES));
+            msg.push_str(&format!(
+                " · stopped at {} files, the rest of the folder was not read",
+                files::MAX_FILES
+            ));
         }
         if from_folders > 0 || got.skipped > 0 || dupes > 0 || truncated {
             self.flash(msg, false, cx);
@@ -679,7 +867,11 @@ impl ConverterApp {
     pub fn open_dialog(&mut self, cx: &mut Context<Self>) {
         // Open where the user last picked from, so a session of converting one
         // folder's files does not start at the desktop every time.
-        let start = self.settings.last_dir.clone().or_else(dialogs::first_folder);
+        let start = self
+            .settings
+            .last_dir
+            .clone()
+            .or_else(dialogs::first_folder);
         let rx = dialogs::pick_files(start);
         cx.spawn(async move |this, cx| {
             if let Ok(Some(paths)) = rx.recv().await {
@@ -751,7 +943,11 @@ impl ConverterApp {
         }
         self.push_undo(Undo::Picks(snapshots));
         self.flash(
-            format!("Set {changed} file{} to {}", if changed == 1 { "" } else { "s" }, fmt.name()),
+            format!(
+                "Set {changed} file{} to {}",
+                if changed == 1 { "" } else { "s" },
+                fmt.name()
+            ),
             true,
             cx,
         );
@@ -776,7 +972,11 @@ impl ConverterApp {
                 s.audio_bitrate_kbps = p.audio_bitrate_kbps;
                 s.video_crf = p.video_crf;
             });
-            self.flash(format!("Preset “{}” applied · {}", p.name, p.describe()), false, cx);
+            self.flash(
+                format!("Preset “{}” applied · {}", p.name, p.describe()),
+                false,
+                cx,
+            );
         }
     }
 
@@ -784,7 +984,15 @@ impl ConverterApp {
     /// away next time.
     pub fn save_preset(&mut self, cx: &mut Context<Self>) {
         let p = crate::settings::Preset {
-            name: format!("{} {}", self.next_preset_number(), self.settings.options().image_max_dimension.map(|d| format!("{d}px")).unwrap_or_else(|| "full".into())),
+            name: format!(
+                "{} {}",
+                self.next_preset_number(),
+                self.settings
+                    .options()
+                    .image_max_dimension
+                    .map(|d| format!("{d}px"))
+                    .unwrap_or_else(|| "full".into())
+            ),
             image_quality: self.settings.image_quality,
             image_max_dimension: self.settings.image_max_dimension,
             audio_bitrate_kbps: self.settings.audio_bitrate_kbps,
@@ -814,7 +1022,11 @@ impl ConverterApp {
         let name = item.name();
         if self.picked == Some(id) {
             // Keep the keyboard on the queue: the next row, or the one above.
-            self.picked = self.items.get(ix).or_else(|| self.items.last()).map(|i| i.id);
+            self.picked = self
+                .items
+                .get(ix)
+                .or_else(|| self.items.last())
+                .map(|i| i.id);
         }
         self.push_undo(Undo::Removed(vec![(ix, item)]));
         self.save_session();
@@ -846,7 +1058,11 @@ impl ConverterApp {
         if n > 0 {
             self.picked = self.items.first().map(|i| i.id);
             self.push_undo(Undo::Removed(group));
-            self.flash(format!("Cleared {n} file{}", if n == 1 { "" } else { "s" }), true, cx);
+            self.flash(
+                format!("Cleared {n} file{}", if n == 1 { "" } else { "s" }),
+                true,
+                cx,
+            );
         }
         self.requeue(cx);
     }
@@ -861,7 +1077,11 @@ impl ConverterApp {
                     let at = ix.min(self.items.len());
                     self.items.insert(at, item);
                 }
-                self.flash(format!("Restored {n} file{}", if n == 1 { "" } else { "s" }), false, cx);
+                self.flash(
+                    format!("Restored {n} file{}", if n == 1 { "" } else { "s" }),
+                    false,
+                    cx,
+                );
             }
             Undo::Picks(snapshots) => {
                 let n = snapshots.len();
@@ -875,7 +1095,14 @@ impl ConverterApp {
                         }
                     }
                 }
-                self.flash(format!("Restored the picks of {n} file{}", if n == 1 { "" } else { "s" }), false, cx);
+                self.flash(
+                    format!(
+                        "Restored the picks of {n} file{}",
+                        if n == 1 { "" } else { "s" }
+                    ),
+                    false,
+                    cx,
+                );
             }
         }
         self.requeue(cx);
@@ -883,7 +1110,9 @@ impl ConverterApp {
 
     /// Drag-and-drop reordering: put `dragged` where `target` is.
     pub fn move_item(&mut self, dragged: u64, target: u64, cx: &mut Context<Self>) {
-        let (Some(from), Some(to)) = (self.index_of(dragged), self.index_of(target)) else { return };
+        let (Some(from), Some(to)) = (self.index_of(dragged), self.index_of(target)) else {
+            return;
+        };
         if from == to {
             return;
         }
@@ -900,10 +1129,20 @@ impl ConverterApp {
             let ord = match key {
                 SortKey::Name => a.name().to_lowercase().cmp(&b.name().to_lowercase()),
                 SortKey::Size => a.size.cmp(&b.size),
-                SortKey::Type => (a.from.map(|f| (f.family(), f.name())), a.name().to_lowercase())
-                    .cmp(&(b.from.map(|f| (f.family(), f.name())), b.name().to_lowercase())),
+                SortKey::Type => (
+                    a.from.map(|f| (f.family(), f.name())),
+                    a.name().to_lowercase(),
+                )
+                    .cmp(&(
+                        b.from.map(|f| (f.family(), f.name())),
+                        b.name().to_lowercase(),
+                    )),
             };
-            if descending { ord.reverse() } else { ord }
+            if descending {
+                ord.reverse()
+            } else {
+                ord
+            }
         });
         self.sort = Some((key, descending));
         self.requeue(cx);
@@ -916,7 +1155,11 @@ impl ConverterApp {
     }
 
     pub fn reveal(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Some(Item { state: State::Done { out, .. }, .. }) = self.items.iter().find(|i| i.id == id) {
+        if let Some(Item {
+            state: State::Done { out, .. },
+            ..
+        }) = self.items.iter().find(|i| i.id == id)
+        {
             cx.reveal_path(out);
         }
     }
@@ -930,10 +1173,14 @@ impl ConverterApp {
     }
 
     pub fn copy_error(&mut self, id: u64, cx: &mut Context<Self>) {
-        let msg = self.items.iter().find(|i| i.id == id).and_then(|i| match &i.state {
-            State::Failed(m) => Some(m.clone()),
-            _ => None,
-        });
+        let msg = self
+            .items
+            .iter()
+            .find(|i| i.id == id)
+            .and_then(|i| match &i.state {
+                State::Failed(m) => Some(m.clone()),
+                _ => None,
+            });
         if let Some(m) = msg {
             cx.write_to_clipboard(ClipboardItem::new_string(m));
             self.flash("Error copied to clipboard".into(), false, cx);
@@ -974,18 +1221,22 @@ impl ConverterApp {
 
     /// "Save as…" — one file, one exact output path, ignoring the folder plan.
     pub fn save_as(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(item) = self.items.iter().find(|i| i.id == id) else { return };
+        let Some(item) = self.items.iter().find(|i| i.id == id) else {
+            return;
+        };
         let Some(to) = item.primary() else { return };
         if item.selected.len() > 1 || item.in_flight() {
             return;
         }
         let suggested = format!("{}.{}", Format::stem_of(&item.path), to.ext());
-        let start = item.out_override.as_ref().and_then(|p| p.parent().map(PathBuf::from)).or_else(|| {
-            match &self.settings.output {
+        let start = item
+            .out_override
+            .as_ref()
+            .and_then(|p| p.parent().map(PathBuf::from))
+            .or_else(|| match &self.settings.output {
                 OutputMode::Folder(dir) => Some(dir.clone()),
                 OutputMode::NextToSource => item.path.parent().map(PathBuf::from),
-            }
-        });
+            });
         let rx = dialogs::save_file(start, &suggested, to.ext());
         cx.spawn(async move |this, cx| {
             if let Ok(Some(path)) = rx.recv().await {
@@ -1097,7 +1348,14 @@ impl ConverterApp {
                     }
                     continue;
                 }
-                let out = files::output_path(&item.path, *t, &self.settings.output, true, &mut claimed, None);
+                let out = files::output_path(
+                    &item.path,
+                    *t,
+                    &self.settings.output,
+                    true,
+                    &mut claimed,
+                    None,
+                );
                 if out.is_file() {
                     n += 1;
                 }
@@ -1113,7 +1371,9 @@ impl ConverterApp {
         if elapsed < Duration::from_secs(3) || !(0.05..0.995).contains(&fraction) {
             return None;
         }
-        Some(Duration::from_secs_f32(elapsed.as_secs_f32() * (1.0 - fraction) / fraction))
+        Some(Duration::from_secs_f32(
+            elapsed.as_secs_f32() * (1.0 - fraction) / fraction,
+        ))
     }
 
     // ───────────── cancel / retry ─────────────
@@ -1128,7 +1388,10 @@ impl ConverterApp {
                     part.state = State::Cancelled;
                 }
             }
-            item.cancelling = item.parts.iter().any(|p| matches!(p.state, State::Running(_)));
+            item.cancelling = item
+                .parts
+                .iter()
+                .any(|p| matches!(p.state, State::Running(_)));
             item.recompute();
             cx.notify();
         }
@@ -1145,7 +1408,10 @@ impl ConverterApp {
                     part.state = State::Cancelled;
                 }
             }
-            item.cancelling = item.parts.iter().any(|p| matches!(p.state, State::Running(_)));
+            item.cancelling = item
+                .parts
+                .iter()
+                .any(|p| matches!(p.state, State::Running(_)));
             item.recompute();
         }
         cx.notify();
@@ -1163,7 +1429,15 @@ impl ConverterApp {
         }
         let batch_cancel = CancelToken::new();
         /// (item id, input, from, to, cancel token, per-file options, "save as" path)
-        type Job = (u64, PathBuf, Format, Format, CancelToken, Option<Options>, Option<PathBuf>);
+        type Job = (
+            u64,
+            PathBuf,
+            Format,
+            Format,
+            CancelToken,
+            Option<Options>,
+            Option<PathBuf>,
+        );
         let mut jobs: Vec<Job> = Vec::new();
         let mut collapsed = Vec::new();
         // With a filter on, "convert all" means the files on screen: what you
@@ -1205,7 +1479,12 @@ impl ConverterApp {
                 .selected
                 .iter()
                 .copied()
-                .filter(|t| !item.parts.iter().any(|p| p.target == *t && matches!(p.state, State::Done { .. })))
+                .filter(|t| {
+                    !item
+                        .parts
+                        .iter()
+                        .any(|p| p.target == *t && matches!(p.state, State::Done { .. }))
+                })
                 .collect();
             if targets.is_empty() {
                 continue;
@@ -1221,8 +1500,19 @@ impl ConverterApp {
             // "Save as…" names one file, so it only applies to a single output.
             let forced = item.out_override.clone().filter(|_| targets.len() == 1);
             for t in &targets {
-                item.parts.push(Part { target: *t, state: State::Queued });
-                jobs.push((item.id, item.path.clone(), from, *t, token.clone(), item.opts.clone(), forced.clone()));
+                item.parts.push(Part {
+                    target: *t,
+                    state: State::Queued,
+                });
+                jobs.push((
+                    item.id,
+                    item.path.clone(),
+                    from,
+                    *t,
+                    token.clone(),
+                    item.opts.clone(),
+                    forced.clone(),
+                ));
             }
             item.recompute();
         }
@@ -1246,6 +1536,7 @@ impl ConverterApp {
             self.settings.overwrite,
             self.settings.recycle_replaced,
             self.roots.clone(),
+            self.own_outputs.clone(),
             batch_cancel,
             cx,
         );
@@ -1257,8 +1548,12 @@ impl ConverterApp {
         if self.busy {
             return;
         }
-        let failed: Vec<u64> =
-            self.items.iter().filter(|i| matches!(i.state, State::Failed(_))).map(|i| i.id).collect();
+        let failed: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|i| matches!(i.state, State::Failed(_)))
+            .map(|i| i.id)
+            .collect();
         if failed.is_empty() {
             return;
         }
@@ -1271,15 +1566,32 @@ impl ConverterApp {
             return;
         }
         let batch_cancel = CancelToken::new();
-        type Job = (u64, PathBuf, Format, Format, CancelToken, Option<Options>, Option<PathBuf>);
+        type Job = (
+            u64,
+            PathBuf,
+            Format,
+            Format,
+            CancelToken,
+            Option<Options>,
+            Option<PathBuf>,
+        );
         let mut jobs: Vec<Job> = Vec::new();
-        for item in self.items.iter_mut().filter(|i| wanted.contains(&i.id) && i.can_start()) {
+        for item in self
+            .items
+            .iter_mut()
+            .filter(|i| wanted.contains(&i.id) && i.can_start())
+        {
             let Some(from) = item.from else { continue };
             let targets: Vec<Format> = item
                 .selected
                 .iter()
                 .copied()
-                .filter(|t| !item.parts.iter().any(|p| p.target == *t && matches!(p.state, State::Done { .. })))
+                .filter(|t| {
+                    !item
+                        .parts
+                        .iter()
+                        .any(|p| p.target == *t && matches!(p.state, State::Done { .. }))
+                })
                 .collect();
             if targets.is_empty() {
                 continue;
@@ -1290,8 +1602,19 @@ impl ConverterApp {
             item.parts.retain(|p| !targets.contains(&p.target));
             let forced = item.out_override.clone().filter(|_| targets.len() == 1);
             for t in &targets {
-                item.parts.push(Part { target: *t, state: State::Queued });
-                jobs.push((item.id, item.path.clone(), from, *t, token.clone(), item.opts.clone(), forced.clone()));
+                item.parts.push(Part {
+                    target: *t,
+                    state: State::Queued,
+                });
+                jobs.push((
+                    item.id,
+                    item.path.clone(),
+                    from,
+                    *t,
+                    token.clone(),
+                    item.opts.clone(),
+                    forced.clone(),
+                ));
             }
             item.recompute();
             item.expanded = false;
@@ -1312,6 +1635,7 @@ impl ConverterApp {
             self.settings.overwrite,
             self.settings.recycle_replaced,
             self.roots.clone(),
+            self.own_outputs.clone(),
             batch_cancel,
             cx,
         );
@@ -1325,9 +1649,16 @@ impl ConverterApp {
             let mut done = 0usize;
             let mut total = 0usize;
             for item in self.items.iter().filter(|i| self.batch_ids.contains(&i.id)) {
-                for part in item.parts.iter().filter(|p| item.selected.contains(&p.target)) {
+                for part in item
+                    .parts
+                    .iter()
+                    .filter(|p| item.selected.contains(&p.target))
+                {
                     total += 1;
-                    if matches!(part.state, State::Done { .. } | State::Failed(_) | State::Cancelled) {
+                    if matches!(
+                        part.state,
+                        State::Done { .. } | State::Failed(_) | State::Cancelled
+                    ) {
                         done += 1;
                     }
                 }
@@ -1354,8 +1685,12 @@ impl ConverterApp {
             | Event::Failed(id, to, _)
             | Event::Cancelled(id, to) => (*id, *to),
         };
-        let Some(item) = self.items.iter_mut().find(|i| i.id == id) else { return };
-        let Some(part) = item.parts.iter_mut().find(|p| p.target == to) else { return };
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
+            return;
+        };
+        let Some(part) = item.parts.iter_mut().find(|p| p.target == to) else {
+            return;
+        };
         match ev {
             Event::Started(..) => {
                 if matches!(part.state, State::Queued) {
@@ -1379,7 +1714,11 @@ impl ConverterApp {
 
     fn finish_batch(&mut self, cx: &mut Context<Self>) {
         self.busy = false;
-        let elapsed = self.batch_started.take().map(|t| t.elapsed()).unwrap_or_default();
+        let elapsed = self
+            .batch_started
+            .take()
+            .map(|t| t.elapsed())
+            .unwrap_or_default();
         let (mut ok, mut failed, mut cancelled) = (0usize, 0usize, 0usize);
         let (mut before, mut after) = (0u64, 0u64);
         for item in self.items.iter_mut() {
@@ -1406,7 +1745,11 @@ impl ConverterApp {
         }
 
         let mut text = if ok > 0 {
-            format!("{ok} file{} converted in {}", if ok == 1 { "" } else { "s" }, format_duration(elapsed))
+            format!(
+                "{ok} file{} converted in {}",
+                if ok == 1 { "" } else { "s" },
+                format_duration(elapsed)
+            )
         } else {
             format!("Nothing converted ({})", format_duration(elapsed))
         };
@@ -1430,6 +1773,7 @@ impl ConverterApp {
             files::notify("uberconv: conversion finished", &text);
         }
         self.summary = Some((text, failed == 0));
+        self.pump_watch(cx);
         cx.notify();
     }
 
@@ -1443,11 +1787,37 @@ impl ConverterApp {
     /// span between it and this row; a plain click drops the span.
     fn settle(&mut self, id: u64, shift: bool, cx: &mut Context<Self>) {
         let span = if shift {
-            let Some(anchor) = self.picked else { self.picked = Some(id); self.multi.clear(); cx.notify(); return };
-            let Some(a) = self.items.iter().position(|i| i.id == anchor).and_then(|ix| self.row_of(ix)) else { self.picked = Some(id); cx.notify(); return };
-            let Some(b) = self.items.iter().position(|i| i.id == id).and_then(|ix| self.row_of(ix)) else { self.picked = Some(id); cx.notify(); return };
+            let Some(anchor) = self.picked else {
+                self.picked = Some(id);
+                self.multi.clear();
+                cx.notify();
+                return;
+            };
+            let Some(a) = self
+                .items
+                .iter()
+                .position(|i| i.id == anchor)
+                .and_then(|ix| self.row_of(ix))
+            else {
+                self.picked = Some(id);
+                cx.notify();
+                return;
+            };
+            let Some(b) = self
+                .items
+                .iter()
+                .position(|i| i.id == id)
+                .and_then(|ix| self.row_of(ix))
+            else {
+                self.picked = Some(id);
+                cx.notify();
+                return;
+            };
             let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-            self.visible[lo..=hi].iter().map(|&ix| self.items[ix].id).collect()
+            self.visible[lo..=hi]
+                .iter()
+                .map(|&ix| self.items[ix].id)
+                .collect()
         } else {
             Vec::new()
         };
@@ -1522,9 +1892,15 @@ impl ConverterApp {
     /// Turn the chip under the cursor on or off. Returns false when there is no
     /// cursor, so Space can fall through to opening the row's options.
     pub fn toggle_chip_at_cursor(&mut self, cx: &mut Context<Self>) -> bool {
-        let (Some(id), Some(cur)) = (self.picked, self.chip_cursor) else { return false };
-        let Some(ix) = self.index_of(id) else { return false };
-        let Some(fmt) = self.items[ix].targets.get(cur).copied() else { return false };
+        let (Some(id), Some(cur)) = (self.picked, self.chip_cursor) else {
+            return false;
+        };
+        let Some(ix) = self.index_of(id) else {
+            return false;
+        };
+        let Some(fmt) = self.items[ix].targets.get(cur).copied() else {
+            return false;
+        };
         self.toggle_target(id, fmt, cx);
         true
     }
@@ -1553,7 +1929,11 @@ impl ConverterApp {
         }
         let n = lines.len();
         cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
-        self.flash(format!("Copied {n} error{}", if n == 1 { "" } else { "s" }), false, cx);
+        self.flash(
+            format!("Copied {n} error{}", if n == 1 { "" } else { "s" }),
+            false,
+            cx,
+        );
     }
 
     /// "Combine into PDF": every image in the queue becomes one page, in queue order.
@@ -1588,7 +1968,9 @@ impl ConverterApp {
         let options = self.settings.options();
         let rx = dialogs::save_pdf(start, &suggested);
         cx.spawn(async move |this, cx| {
-            let Ok(Some(out)) = rx.recv().await else { return };
+            let Ok(Some(out)) = rx.recv().await else {
+                return;
+            };
             // Merging decodes and re-encodes every page: keep it off the UI thread.
             let (tx, back) = async_channel::bounded(1);
             std::thread::spawn(move || {
@@ -1596,7 +1978,9 @@ impl ConverterApp {
                 let res = uberconv_formats::pdf::images_to_pdf(&images, &out, &ctx);
                 let _ = tx.send_blocking((res.map_err(|e| e.to_string()), out));
             });
-            let Ok((res, out)) = back.recv().await else { return };
+            let Ok((res, out)) = back.recv().await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
                 match res {
                     Ok(()) => this.flash(format!("Wrote {}", out.display()), false, cx),
@@ -1630,13 +2014,22 @@ impl ConverterApp {
 
 /// Run a batch on a worker thread and stream its events back to the entity.
 fn spawn_batch(
-    jobs: Vec<(u64, PathBuf, Format, Format, CancelToken, Option<Options>, Option<PathBuf>)>,
+    jobs: Vec<(
+        u64,
+        PathBuf,
+        Format,
+        Format,
+        CancelToken,
+        Option<Options>,
+        Option<PathBuf>,
+    )>,
     registry: Arc<Registry>,
     options: Options,
     mode: OutputMode,
     overwrite: bool,
     recycle: bool,
     roots: HashMap<PathBuf, PathBuf>,
+    own_outputs: Arc<Mutex<HashSet<String>>>,
     batch_cancel: CancelToken,
     cx: &mut Context<ConverterApp>,
 ) {
@@ -1656,7 +2049,14 @@ fn spawn_batch(
                         claimed.insert(path.clone());
                         path
                     }
-                    None => files::output_path(&input, to, &mode, overwrite, &mut claimed, root.map(|p| p.as_path())),
+                    None => files::output_path(
+                        &input,
+                        to,
+                        &mode,
+                        overwrite,
+                        &mut claimed,
+                        root.map(|p| p.as_path()),
+                    ),
                 };
                 let mut item = BatchItem::new(input, output, from, to);
                 item.cancel = Some(token);
@@ -1664,6 +2064,13 @@ fn spawn_batch(
                 item
             })
             .collect();
+        // Remember what we are about to write, so a watch on the same folder
+        // does not pick our own results up as new inputs.
+        if let Ok(mut set) = own_outputs.lock() {
+            for item in &items {
+                set.insert(watch::key(&item.output));
+            }
+        }
         if overwrite && recycle {
             for item in &items {
                 files::retire(&item.output);
@@ -1704,7 +2111,6 @@ pub fn format_duration(d: Duration) -> String {
         format!("{}m {:02}s", (secs / 60.0) as u32, (secs % 60.0) as u32)
     }
 }
-
 
 #[cfg(test)]
 mod tests {

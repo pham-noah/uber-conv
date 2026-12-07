@@ -17,7 +17,10 @@ fn main() {
         res.set("Comments", "https://github.com/pham-noah/uber-conv");
         // 0.1.0.0 — four u16 fields, so this mirrors the workspace version.
         res.set_version_info(winresource::VersionInfo::FILEVERSION, 0x0000_0001_0000_0000);
-        res.set_version_info(winresource::VersionInfo::PRODUCTVERSION, 0x0000_0001_0000_0000);
+        res.set_version_info(
+            winresource::VersionInfo::PRODUCTVERSION,
+            0x0000_0001_0000_0000,
+        );
         res.set("LegalCopyright", "Copyright 2026 Noah Pham, Apache-2.0");
         if let Err(e) = res.compile() {
             panic!(

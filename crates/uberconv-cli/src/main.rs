@@ -71,7 +71,14 @@ fn run() -> Result<ExitCode, String> {
 
     match args[0].as_str() {
         "formats" => {
-            for fam in [Family::Image, Family::Audio, Family::Video, Family::Data, Family::Text, Family::Archive] {
+            for fam in [
+                Family::Image,
+                Family::Audio,
+                Family::Video,
+                Family::Data,
+                Family::Text,
+                Family::Archive,
+            ] {
                 let names: Vec<String> = Format::ALL
                     .iter()
                     .filter(|f| f.family() == fam)
@@ -149,9 +156,15 @@ impl Flags {
                     let v = it.next().ok_or("--to needs a value")?;
                     f.to = Some(v.parse::<Format>().map_err(|e| e.to_string())?);
                 }
-                "-o" | "--out" => f.out = Some(PathBuf::from(it.next().ok_or("--out needs a folder")?)),
+                "-o" | "--out" => {
+                    f.out = Some(PathBuf::from(it.next().ok_or("--out needs a folder")?))
+                }
                 "-r" | "--recursive" => f.recursive = true,
-                "--combine" => f.combine = Some(PathBuf::from(it.next().ok_or("--combine needs an output PDF")?)),
+                "--combine" => {
+                    f.combine = Some(PathBuf::from(
+                        it.next().ok_or("--combine needs an output PDF")?,
+                    ))
+                }
                 "-f" | "--force" => f.force = true,
                 "-q" | "--quality" => f.opts.image_quality = num("--quality", it.next())?,
                 "--max-size" => f.opts.image_max_dimension = Some(num("--max-size", it.next())?),
@@ -164,7 +177,9 @@ impl Flags {
                 "-n" | "--dry-run" => f.dry_run = true,
                 "--json" => f.json = true,
                 "--quiet" => f.quiet = true,
-                s if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
+                s if s.starts_with('-') && s.len() > 1 => {
+                    return Err(format!("unknown option {s}"))
+                }
                 _ => f.positional.push(PathBuf::from(a)),
             }
         }
@@ -183,7 +198,12 @@ struct Outcome {
 }
 
 /// Expand the inputs: files stay, folders are walked (all the way down with -r).
-fn expand(inputs: Vec<PathBuf>, recursive: bool, out: &mut Vec<(PathBuf, Option<PathBuf>)>, skipped: &mut usize) {
+fn expand(
+    inputs: Vec<PathBuf>,
+    recursive: bool,
+    out: &mut Vec<(PathBuf, Option<PathBuf>)>,
+    skipped: &mut usize,
+) {
     for p in inputs {
         if p.is_dir() {
             walk(&p, &p, recursive, out, skipped);
@@ -195,12 +215,21 @@ fn expand(inputs: Vec<PathBuf>, recursive: bool, out: &mut Vec<(PathBuf, Option<
     }
 }
 
-fn walk(root: &Path, dir: &Path, recursive: bool, out: &mut Vec<(PathBuf, Option<PathBuf>)>, skipped: &mut usize) {
+fn walk(
+    root: &Path,
+    dir: &Path,
+    recursive: bool,
+    out: &mut Vec<(PathBuf, Option<PathBuf>)>,
+    skipped: &mut usize,
+) {
     let Ok(read) = fs::read_dir(dir) else { return };
     let mut entries: Vec<PathBuf> = read.filter_map(|e| e.ok()).map(|e| e.path()).collect();
     entries.sort();
     for path in entries {
-        let hidden = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'));
+        let hidden = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with('.'));
         if hidden {
             continue;
         }
@@ -220,10 +249,12 @@ fn walk(root: &Path, dir: &Path, recursive: bool, out: &mut Vec<(PathBuf, Option
 fn output_for(input: &Path, to: Format, out: &Option<PathBuf>, root: Option<&Path>) -> PathBuf {
     let name = format!("{}.{}", Format::stem_of(input), to.ext());
     match out {
-        Some(base) => match root.and_then(|r| input.parent().and_then(|p| p.strip_prefix(r).ok())) {
-            Some(rel) if !rel.as_os_str().is_empty() => base.join(rel).join(name),
-            _ => base.join(name),
-        },
+        Some(base) => {
+            match root.and_then(|r| input.parent().and_then(|p| p.strip_prefix(r).ok())) {
+                Some(rel) if !rel.as_os_str().is_empty() => base.join(rel).join(name),
+                _ => base.join(name),
+            }
+        }
         None => Format::with_format_extension(input, to),
     }
 }
@@ -250,7 +281,12 @@ fn convert_cmd(registry: &uberconv_core::Registry, args: Vec<String>) -> Result<
     let to = f.to;
     let mut found = Vec::new();
     let mut skipped = 0usize;
-    expand(std::mem::take(&mut f.positional), f.recursive, &mut found, &mut skipped);
+    expand(
+        std::mem::take(&mut f.positional),
+        f.recursive,
+        &mut found,
+        &mut skipped,
+    );
     if found.is_empty() {
         return Err("no convertible files in the given input".into());
     }
@@ -269,7 +305,10 @@ fn convert_cmd(registry: &uberconv_core::Registry, args: Vec<String>) -> Result<
                 // Never hand out a name twice, and never clobber without --force.
                 if !f.force && (candidate.exists() || claimed.contains(&candidate)) {
                     let stem = Format::stem_of(&input);
-                    let dir = candidate.parent().map(Path::to_path_buf).unwrap_or_default();
+                    let dir = candidate
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_default();
                     let mut n = 1;
                     loop {
                         let name = if n == 1 {
@@ -336,7 +375,9 @@ fn convert_cmd(registry: &uberconv_core::Registry, args: Vec<String>) -> Result<
     } else if had_jobs {
         let single = batch.len() == 1;
         registry.convert_batch(&batch, &f.opts, &CancelToken::new(), |i, ev| match ev {
-            BatchEvent::Progress(p) if single && !f.quiet && !f.json => eprint!("\r  {:>3}%", (p * 100.0) as u32),
+            BatchEvent::Progress(p) if single && !f.quiet && !f.json => {
+                eprint!("\r  {:>3}%", (p * 100.0) as u32)
+            }
             BatchEvent::Started | BatchEvent::Progress(_) => {}
             BatchEvent::Done => {
                 converted += 1;
@@ -486,7 +527,14 @@ fn json_escape(s: &str) -> String {
     out
 }
 
-fn print_json(outcomes: &[Outcome], converted: usize, failed: usize, skipped: usize, seconds: f32, dry_run: bool) {
+fn print_json(
+    outcomes: &[Outcome],
+    converted: usize,
+    failed: usize,
+    skipped: usize,
+    seconds: f32,
+    dry_run: bool,
+) {
     let results: Vec<String> = outcomes
         .iter()
         .map(|o| {
@@ -522,13 +570,18 @@ fn prepare(
     let from = Format::from_path(input).ok_or("can't tell the input format from its extension")?;
     let to = match to {
         Some(t) => t,
-        None => Format::from_path(output).ok_or("can't tell the output format from its extension")?,
+        None => {
+            Format::from_path(output).ok_or("can't tell the output format from its extension")?
+        }
     };
     if from == to {
         return Err(format!("already {from}"));
     }
     if output.exists() && !force {
-        return Err(format!("{} exists (use --force to overwrite)", output.display()));
+        return Err(format!(
+            "{} exists (use --force to overwrite)",
+            output.display()
+        ));
     }
     if !claimed.insert(output.to_path_buf()) {
         return Err(format!("another input also maps to {}", output.display()));

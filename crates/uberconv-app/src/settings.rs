@@ -1,10 +1,7 @@
 //! User settings, persisted as JSON in the platform config directory.
 //! (`$UBERCONV_CONFIG_DIR` overrides the location, handy for tests.)
 
-use std::{
-    env, fs,
-    path::PathBuf,
-};
+use std::{env, fs, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use uberconv_core::Options;
@@ -53,9 +50,27 @@ impl Default for Preset {
 /// best quality we can produce, and something small enough to email.
 pub fn builtin_presets() -> [Preset; 3] {
     [
-        Preset { name: "Web".into(), image_quality: 82, image_max_dimension: Some(1600), audio_bitrate_kbps: 160, video_crf: 26 },
-        Preset { name: "Lossless".into(), image_quality: 100, image_max_dimension: None, audio_bitrate_kbps: 320, video_crf: 18 },
-        Preset { name: "Email".into(), image_quality: 72, image_max_dimension: Some(1200), audio_bitrate_kbps: 96, video_crf: 30 },
+        Preset {
+            name: "Web".into(),
+            image_quality: 82,
+            image_max_dimension: Some(1600),
+            audio_bitrate_kbps: 160,
+            video_crf: 26,
+        },
+        Preset {
+            name: "Lossless".into(),
+            image_quality: 100,
+            image_max_dimension: None,
+            audio_bitrate_kbps: 320,
+            video_crf: 18,
+        },
+        Preset {
+            name: "Email".into(),
+            image_quality: 72,
+            image_max_dimension: Some(1200),
+            audio_bitrate_kbps: 96,
+            video_crf: 30,
+        },
     ]
 }
 
@@ -97,6 +112,9 @@ pub struct Settings {
     pub presets: Vec<Preset>,
     /// Folder the last file picker was in ("remember last folder").
     pub last_dir: Option<PathBuf>,
+    /// Watched folder: files that land in it are queued and converted as they
+    /// arrive. `None` means no watching.
+    pub watch: Option<PathBuf>,
     /// Output folder the last folder picker was in.
     pub output_pick_dir: Option<PathBuf>,
     pub window: Option<(f32, f32)>,
@@ -118,6 +136,7 @@ impl Default for Settings {
             recycle_replaced: true,
             presets: Vec::new(),
             last_dir: None,
+            watch: None,
             output_pick_dir: None,
             window: None,
         }
@@ -139,7 +158,10 @@ impl Settings {
     /// Reset everything except the remembered window size.
     pub fn reset_preferences(&mut self) {
         let window = self.window;
-        *self = Settings { window, ..Settings::default() };
+        *self = Settings {
+            window,
+            ..Settings::default()
+        };
     }
 
     pub fn load() -> Self {
@@ -171,7 +193,9 @@ impl Settings {
 // Only the macOS/Linux config paths call this; Windows uses %APPDATA%.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 fn home() -> Option<PathBuf> {
-    env::var_os("HOME").or_else(|| env::var_os("USERPROFILE")).map(PathBuf::from)
+    env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
 }
 
 fn config_dir() -> Option<PathBuf> {
@@ -213,7 +237,11 @@ mod tests {
         assert_eq!(back.window, Some((900.0, 700.0)));
 
         // unknown / missing fields must not break loading
-        fs::write(dir.path().join("settings.json"), r#"{"theme":"Dark","future_option":true}"#).unwrap();
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{"theme":"Dark","future_option":true}"#,
+        )
+        .unwrap();
         let partial = Settings::load();
         assert_eq!(partial.theme, ThemeChoice::Dark);
         assert_eq!(partial.audio_bitrate_kbps, 192);

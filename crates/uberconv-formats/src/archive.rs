@@ -17,7 +17,8 @@ use std::{
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use sevenz_rust2::{
-    ArchiveEntry as SzEntry, ArchiveReader, ArchiveWriter, EntryDecision, NtTime, Password as SzPassword,
+    ArchiveEntry as SzEntry, ArchiveReader, ArchiveWriter, EntryDecision, NtTime,
+    Password as SzPassword,
 };
 use uberconv_core::{Context, Converter, Cost, Edge, Error, Format, Job, Result};
 use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, ZipArchive, ZipWriter};
@@ -46,7 +47,13 @@ impl Converter for ArchiveConverter {
     fn convert(&self, job: &Job<'_>, ctx: &Context) -> Result<()> {
         let result = repack(job, ctx);
         // An I/O error caused by our own cancellation should read as "cancelled".
-        result.map_err(|e| if ctx.cancel.is_cancelled() { Error::Cancelled } else { e })
+        result.map_err(|e| {
+            if ctx.cancel.is_cancelled() {
+                Error::Cancelled
+            } else {
+                e
+            }
+        })
     }
 }
 
@@ -71,9 +78,12 @@ struct Entry {
 fn safe_name(raw: &str) -> Result<String> {
     let name = raw.replace('\\', "/");
     let name = name.trim_start_matches("./");
-    let bad = Path::new(name)
-        .components()
-        .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)));
+    let bad = Path::new(name).components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    });
     if bad || name.is_empty() {
         return Err(Error::failed(format!("unsafe path in archive: {raw:?}")));
     }
@@ -105,7 +115,8 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 
 fn zip_time_to_unix(dt: DateTime) -> u64 {
     let days = days_from_civil(dt.year() as i64, dt.month() as i64, dt.day() as i64);
-    (days * 86400 + dt.hour() as i64 * 3600 + dt.minute() as i64 * 60 + dt.second() as i64).max(0) as u64
+    (days * 86400 + dt.hour() as i64 * 3600 + dt.minute() as i64 * 60 + dt.second() as i64).max(0)
+        as u64
 }
 
 /// Unix seconds -> `SystemTime`, for the 7z timestamp fields.
@@ -120,7 +131,15 @@ fn unix_to_zip_time(secs: u64) -> Option<DateTime> {
     let days = (secs / 86400) as i64;
     let rem = secs % 86400;
     let (y, m, d) = civil_from_days(days);
-    DateTime::from_date_and_time(u16::try_from(y).ok()?, m as u8, d as u8, (rem / 3600) as u8, (rem % 3600 / 60) as u8, (rem % 60) as u8).ok()
+    DateTime::from_date_and_time(
+        u16::try_from(y).ok()?,
+        m as u8,
+        d as u8,
+        (rem / 3600) as u8,
+        (rem % 3600 / 60) as u8,
+        (rem % 60) as u8,
+    )
+    .ok()
 }
 
 // ───────────────────────── progress / cancellation ─────────────────────────
@@ -196,7 +215,8 @@ fn zip_err(e: zip::result::ZipError) -> Error {
 fn sz_err(e: sevenz_rust2::Error) -> Error {
     let msg = e.to_string();
     // The one 7z feature the dependency build leaves out.
-    if msg.to_ascii_lowercase().contains("encrypt") || msg.to_ascii_lowercase().contains("password") {
+    if msg.to_ascii_lowercase().contains("encrypt") || msg.to_ascii_lowercase().contains("password")
+    {
         return Error::failed("this 7z archive is encrypted, which uberconv cannot read");
     }
     Error::failed(format!("7z error: {msg}"))
@@ -208,7 +228,10 @@ impl Output {
         Ok(match to {
             Format::Zip => Output::Zip(ZipWriter::new(file)),
             Format::Tar => Output::Tar(tar::Builder::new(Sink::Plain(file))),
-            Format::TarGz => Output::Tar(tar::Builder::new(Sink::Gz(GzEncoder::new(file, Compression::new(6))))),
+            Format::TarGz => Output::Tar(tar::Builder::new(Sink::Gz(GzEncoder::new(
+                file,
+                Compression::new(6),
+            )))),
             Format::SevenZ => Output::SevenZ(Box::new(ArchiveWriter::new(file).map_err(sz_err)?)),
             other => return Err(Error::UnknownFormat(other.name().into())),
         })
@@ -230,8 +253,12 @@ impl Output {
                     opts = opts.last_modified_time(t);
                 }
                 match &entry.kind {
-                    Kind::Dir => zip.add_directory(entry.name.trim_end_matches('/'), opts).map_err(zip_err)?,
-                    Kind::Symlink(target) => zip.add_symlink(&entry.name, target, opts).map_err(zip_err)?,
+                    Kind::Dir => zip
+                        .add_directory(entry.name.trim_end_matches('/'), opts)
+                        .map_err(zip_err)?,
+                    Kind::Symlink(target) => zip
+                        .add_symlink(&entry.name, target, opts)
+                        .map_err(zip_err)?,
                     Kind::File => {
                         zip.start_file(&entry.name, opts).map_err(zip_err)?;
                         io::copy(data, zip)?;
@@ -277,7 +304,11 @@ impl Output {
                         sz_entry.has_last_modified_date = true;
                     }
                 }
-                let dos = if matches!(entry.kind, Kind::Dir) { 0x10 } else { 0x20 };
+                let dos = if matches!(entry.kind, Kind::Dir) {
+                    0x10
+                } else {
+                    0x20
+                };
                 let mut mode = entry.mode & 0o7777;
                 if matches!(entry.kind, Kind::Symlink(_)) {
                     mode |= 0o120000;
@@ -320,7 +351,9 @@ fn repack(job: &Job<'_>, ctx: &Context) -> Result<()> {
     let mut out = Output::create(job.to, job.output)?;
     match job.from {
         Format::Zip => read_zip(job.input, ctx, &mut out)?,
-        Format::Tar | Format::TarGz => read_tar(job.from == Format::TarGz, job.input, ctx, &mut out)?,
+        Format::Tar | Format::TarGz => {
+            read_tar(job.from == Format::TarGz, job.input, ctx, &mut out)?
+        }
         Format::SevenZ => read_7z(job.input, ctx, &mut out)?,
         other => return Err(Error::UnknownFormat(other.name().into())),
     }
@@ -330,7 +363,8 @@ fn repack(job: &Job<'_>, ctx: &Context) -> Result<()> {
 }
 
 fn read_zip(path: &Path, ctx: &Context, out: &mut Output) -> Result<()> {
-    let mut zip = ZipArchive::new(BufReader::new(File::open(path)?)).map_err(|e| Error::failed(format!("not a valid ZIP file: {e}")))?;
+    let mut zip = ZipArchive::new(BufReader::new(File::open(path)?))
+        .map_err(|e| Error::failed(format!("not a valid ZIP file: {e}")))?;
     let mut total = 0u64;
     for i in 0..zip.len() {
         total += zip.by_index(i).map(|f| f.size()).unwrap_or(0);
@@ -342,13 +376,21 @@ fn read_zip(path: &Path, ctx: &Context, out: &mut Output) -> Result<()> {
         let file = zip.by_index(i).map_err(zip_err)?;
         let raw_name = file.name().map_err(zip_err)?.to_string();
         let name = safe_name(&raw_name)?;
-        let mode = file.unix_mode().unwrap_or(if file.is_dir() { 0o755 } else { 0o644 });
+        let mode = file
+            .unix_mode()
+            .unwrap_or(if file.is_dir() { 0o755 } else { 0o644 });
         let mtime = file.last_modified().map(zip_time_to_unix).unwrap_or(0);
         let size = file.size();
         let is_symlink = file.is_symlink();
         let is_dir = file.is_dir();
 
-        let mut tracked = Tracked { inner: file, ctx, done: done.clone(), total, last_pct: 0 };
+        let mut tracked = Tracked {
+            inner: file,
+            ctx,
+            done: done.clone(),
+            total,
+            last_pct: 0,
+        };
         let kind = if is_dir {
             Kind::Dir
         } else if is_symlink {
@@ -358,7 +400,16 @@ fn read_zip(path: &Path, ctx: &Context, out: &mut Output) -> Result<()> {
         } else {
             Kind::File
         };
-        out.add(&Entry { name, kind, mode, mtime, size }, &mut tracked)?;
+        out.add(
+            &Entry {
+                name,
+                kind,
+                mode,
+                mtime,
+                size,
+            },
+            &mut tracked,
+        )?;
     }
     Ok(())
 }
@@ -368,8 +419,18 @@ fn read_tar(gz: bool, path: &Path, ctx: &Context, out: &mut Output) -> Result<()
     let total = file.metadata()?.len();
     let done = Arc::new(AtomicU64::new(0));
     // Count compressed bytes taken from disk: that's the honest progress measure.
-    let counted = Tracked { inner: BufReader::new(file), ctx, done, total, last_pct: 0 };
-    let reader: Box<dyn Read + '_> = if gz { Box::new(GzDecoder::new(counted)) } else { Box::new(counted) };
+    let counted = Tracked {
+        inner: BufReader::new(file),
+        ctx,
+        done,
+        total,
+        last_pct: 0,
+    };
+    let reader: Box<dyn Read + '_> = if gz {
+        Box::new(GzDecoder::new(counted))
+    } else {
+        Box::new(counted)
+    };
 
     let mut archive = tar::Archive::new(reader);
     for entry in archive.entries()? {
@@ -377,7 +438,11 @@ fn read_tar(gz: bool, path: &Path, ctx: &Context, out: &mut Output) -> Result<()
         let mut entry = entry?;
         let header = entry.header().clone();
         let name = safe_name(&entry.path()?.to_string_lossy())?;
-        let (mode, mtime, size) = (header.mode().unwrap_or(0o644), header.mtime().unwrap_or(0), header.size().unwrap_or(0));
+        let (mode, mtime, size) = (
+            header.mode().unwrap_or(0o644),
+            header.mtime().unwrap_or(0),
+            header.size().unwrap_or(0),
+        );
         let kind = match header.entry_type() {
             tar::EntryType::Regular | tar::EntryType::Continuous => Kind::File,
             tar::EntryType::Directory => Kind::Dir,
@@ -387,7 +452,16 @@ fn read_tar(gz: bool, path: &Path, ctx: &Context, out: &mut Output) -> Result<()
             },
             _ => continue, // hard links, devices, fifos, PAX headers...
         };
-        out.add(&Entry { name, kind, mode, mtime, size }, &mut entry)?;
+        out.add(
+            &Entry {
+                name,
+                kind,
+                mode,
+                mtime,
+                size,
+            },
+            &mut entry,
+        )?;
     }
     Ok(())
 }
@@ -395,7 +469,13 @@ fn read_tar(gz: bool, path: &Path, ctx: &Context, out: &mut Output) -> Result<()
 /// 7z entries, read through sevenz-rust2 (LZMA, LZMA2, BZip2, PPMd, Copy).
 fn read_7z(path: &Path, ctx: &Context, out: &mut Output) -> Result<()> {
     let mut reader = ArchiveReader::open(path, SzPassword::empty()).map_err(sz_err)?;
-    let total: u64 = reader.archive().files.iter().filter(|f| !f.is_directory).map(|f| f.size).sum();
+    let total: u64 = reader
+        .archive()
+        .files
+        .iter()
+        .filter(|f| !f.is_directory)
+        .map(|f| f.size)
+        .sum();
     let done = Arc::new(AtomicU64::new(0));
 
     // Errors cross the closure boundary through this slot, because the
@@ -426,7 +506,11 @@ fn read_7z(path: &Path, ctx: &Context, out: &mut Output) -> Result<()> {
             0
         };
         let mode = if unix_mode == 0 {
-            if entry.is_directory { 0o755 } else { 0o644 }
+            if entry.is_directory {
+                0o755
+            } else {
+                0o644
+            }
         } else {
             unix_mode as u32
         };
@@ -436,20 +520,36 @@ fn read_7z(path: &Path, ctx: &Context, out: &mut Output) -> Result<()> {
             .map(|d| d.as_secs())
             .unwrap_or(0);
 
-        let mut tracked = Tracked { inner: data, ctx, done: done.clone(), total, last_pct: 0 };
+        let mut tracked = Tracked {
+            inner: data,
+            ctx,
+            done: done.clone(),
+            total,
+            last_pct: 0,
+        };
         let kind = if entry.is_directory {
             Kind::Dir
         } else if unix_mode & 0o170000 == 0o120000 {
             let mut target = String::new();
             if let Err(e) = tracked.read_to_string(&mut target) {
-                failure = Some(if ctx.cancel.is_cancelled() { Error::Cancelled } else { e.into() });
+                failure = Some(if ctx.cancel.is_cancelled() {
+                    Error::Cancelled
+                } else {
+                    e.into()
+                });
                 return Ok(EntryDecision::Stop);
             }
             Kind::Symlink(target)
         } else {
             Kind::File
         };
-        let item = Entry { name, kind, mode, mtime, size: entry.size };
+        let item = Entry {
+            name,
+            kind,
+            mode,
+            mtime,
+            size: entry.size,
+        };
         if let Err(e) = out.add(&item, &mut tracked) {
             failure = Some(e);
             return Ok(EntryDecision::Stop);
@@ -459,7 +559,11 @@ fn read_7z(path: &Path, ctx: &Context, out: &mut Output) -> Result<()> {
 
     if let Some(e) = failure {
         // An I/O error caused by our own cancellation should read as "cancelled".
-        return Err(if ctx.cancel.is_cancelled() { Error::Cancelled } else { e });
+        return Err(if ctx.cancel.is_cancelled() {
+            Error::Cancelled
+        } else {
+            e
+        });
     }
     walk.map_err(sz_err)?;
     Ok(())
@@ -480,7 +584,13 @@ mod tests {
 
     #[test]
     fn dates_roundtrip() {
-        for secs in [0u64, 86400 * 365, 1_700_000_000, 1_234_567_890, 1_600_000_000 + 12345] {
+        for secs in [
+            0u64,
+            86400 * 365,
+            1_700_000_000,
+            1_234_567_890,
+            1_600_000_000 + 12345,
+        ] {
             if let Some(dt) = unix_to_zip_time(secs) {
                 // zip stores 2-second resolution
                 assert!(zip_time_to_unix(dt).abs_diff(secs) <= 2, "{secs}");
