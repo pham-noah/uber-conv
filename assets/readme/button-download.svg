@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="250" height="42" viewBox="0 0 250 42" role="img" aria-label="Download for Windows: uberconv-0.4.0-win64.zip, 14.7 MB">
+  <title>Download for Windows</title>
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="42" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#7c3aed"/><stop offset="1" stop-color="#6d28d9"/>
+  </linearGradient></defs>
+  <rect x="0.75" y="0.75" width="248.5" height="40.5" rx="8" fill="url(#g)" stroke="#a78bfa" stroke-width="1.5"/>
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" text-anchor="middle">
+    <text x="125.0" y="19" font-size="13.5" font-weight="700" fill="#ffffff">Download for Windows</text>
+    <text x="125.0" y="34.0" font-size="10.5" font-weight="500" fill="#ede9fe" opacity="0.9">uberconv-0.4.0-win64.zip · 14.7 MB</text>
+  </g>
+</svg>
