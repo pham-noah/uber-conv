@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/logo/uberconv-icon-256.png" width="112" alt="uberconv: a U-turn arrow that starts at a dot"></p>
 
-<img alt="the uberconv window holding a mixed queue — images, audio, video, a PDF and an archive, each row showing its target format, with a Set all to bar above them" src="assets/screenshots/queue.png" width="100%">
+<img alt="the uberconv window with nine queued files across all six families — a PNG, an MP4, a WAV, a HEIC, a PDF, a DOCX, a JSON, Markdown and a 7z — with filter chips counting them per family" src="assets/screenshots/mixed.png" width="100%">
 
 <p align="center">
   <b>Convert anything to anything. 36 formats, and the routes between them work themselves out.</b><br>
@@ -30,22 +30,24 @@
 - **36 formats across six families** — image, audio, video, data, documents, archive — including SVG, camera RAW, Word, PDF and 7z.
 - **Several outputs per file in one pass**, each with its own progress and its own options: quality, largest size, audio bitrate, video quality, PDF page.
 - **The queue survives a restart** (`session.json`), and a folder can be watched: anything that lands in it is queued and converted as it arrives, and outputs the app writes itself are never picked up again.
-- **Honest states**: `Queued`, `Converting 42%`, `~3 s left`, `Done` with `3.3 MB -> 512 KB, -85%`, `Failed` with expandable details and a Retry that reruns only the failures. Replacing files takes a second press.
+- **Honest states**: `Queued`, `Converting 83%`, `~1 s left`, `Done` with `63.0 KB -> 81.8 KB, +30%`, `Failed` with expandable details and a Retry that reruns only the failures. Replacing files takes a second press.
 - **A CLI that takes the same jobs**, with `--dry-run --json` for scripts, and exit code 1 when anything failed.
 - Apache-2.0. One binary for the app, one for the CLI.
 
 <details>
 <summary><b>Every screen</b></summary>
 
-| Empty state | Mixed queue | Per-file options |
+| Empty state | Nine files, six families | Per-file options |
 |---|---|---|
-| ![](assets/screenshots/empty.png) | ![](assets/screenshots/queue.png) | ![](assets/screenshots/options.png) |
+| ![the empty window: a drop zone reading "Drop files or folders to convert", and a What it can convert card for each of the six families](assets/screenshots/empty.png) | ![a queue holding all six families at once, with chips counting Archive 1, Audio 1, Data 1, Documents 3, Image 2, Video 1](assets/screenshots/mixed.png) | ![the options panel on one row: Quality Good/High/Maximum and Largest size Original/3840/1920/1280, with a ~91.4 KB JPEG estimate](assets/screenshots/options.png) |
 
 | Converting (ETA) | Finished | Settings |
 |---|---|---|
-| ![](assets/screenshots/converting.png) | ![](assets/screenshots/finished.png) | ![](assets/screenshots/settings.png) |
+| ![two rows already saved (63.0 KB -> 81.8 KB, +30%) while the footer reads 2 of 3 done · 83% · ~1 s left](assets/screenshots/converting.png) | ![finished rows with "Saved as photo-1.jpg", and the footer summary "3 files converted in 37.5 s · 101.1 KB larger"](assets/screenshots/finished.png) | ![the settings panel: theme, notification, output folder, keep-both/overwrite and the Recycle Bin choice, the watch folder, and the image presets](assets/screenshots/settings.png) |
 
-Captured from the real app on a virtual display, which is why no title bar is in frame.
+![three PNGs all set to JPEG, with the Set all to bar above them](assets/screenshots/queue.png)
+
+All of them are captures of the running app; the six older ones were taken on a virtual display, which is why they have no title bar.
 
 </details>
 
