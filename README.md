@@ -269,7 +269,7 @@ v0.4.0. **61 tests pass** (engine, every converter, the CLI, and the app's queue
 
 Exercised on real hardware (Windows 11): file dialogs opening at the remembered folder, a run from the GUI landing on disk, live light/dark switching, the settings overlay, per-file options, `Ctrl+O` / `Ctrl+Enter` / `Ctrl+,` / `Esc`, and the CLI end to end (`uberconv photo.heic out.png` → 1280×854). A virtual-display pass covered the rest of the queue behaviour: folders, 3,000-file queues, undo, drag-reorder, sorting, cancel, retry, ETA, both themes.
 
-**Still untested**: drag-and-drop from a real file manager, **Show in folder**, the desktop toast, `Ctrl+Z` / `Ctrl+K`, and a 3,000-file queue on real hardware. GPUI 0.2.2 publishes no accessibility tree, so screen readers see nothing from it — that needs an upstream change, not app code. The file pickers use `rfd` rather than GPUI's own, because only `rfd` takes a start folder, which is what makes "remember the last folder" work.
+**Still untested**: anything on macOS, and Linux beyond the `vendor/xattr` build fix — only Windows has a binary that has actually been run. Also drag-and-drop from a real file manager, **Show in folder**, the desktop toast, `Ctrl+Z` / `Ctrl+K`, and a 3,000-file queue on real hardware. GPUI 0.2.2 publishes no accessibility tree, so screen readers see nothing from it — that needs an upstream change, not app code. The file pickers use `rfd` rather than GPUI's own, because only `rfd` takes a start folder, which is what makes "remember the last folder" work.
 
 Next: PDF text extraction, xz/bz2 on their own, a plugin system (WASM/dylib), per-format presets, and linked libav* in place of the FFmpeg sidecar if a single binary is wanted.
 
