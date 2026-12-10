@@ -1,0 +1,92 @@
+name: Release
+
+# A tag builds the two Windows binaries and puts the zip on the release. Windows only, for the
+# reason ci.yml already gives: the app links rc.exe and the Windows Imaging Component, so a Linux
+# build is a build nobody runs.
+#
+# Kept apart from ci.yml: that one tests every push and publishes nothing.
+
+on:
+  push:
+    tags: ["v*"]
+  # build-only: proves the packaging on the branch without touching a release
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: zip and publish
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Version, from the workspace
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          V=$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+          test -n "$V"
+          echo "name=$V" >> "$GITHUB_OUTPUT"
+          echo "building $V"
+
+      - name: Build the release binaries
+        run: cargo build --release -p uberconv-app -p uberconv-cli
+
+      - name: Both binaries start
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls -l target/release/uberconv.exe target/release/uberconv-app.exe
+          test -s target/release/uberconv.exe
+          test -s target/release/uberconv-app.exe
+          # the CLI is the half that can be run headless; prove the binary links and answers
+          ./target/release/uberconv.exe --help | head -5
+
+      - name: Zip it
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ steps.ver.outputs.name }}"
+          OUT="uberconv-${V}-win64.zip"
+          mkdir -p pkg
+          cp target/release/uberconv.exe target/release/uberconv-app.exe README.md LICENSE pkg/
+          cd pkg && 7z a -tzip "../$OUT" . >/dev/null
+          cd ..
+          7z l "$OUT"
+          sha256sum "$OUT"
+
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          V="${{ steps.ver.outputs.name }}"
+          ASSET="uberconv-$V-win64.zip"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "uber-conv $V" --generate-notes
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx "$ASSET"; then
+            echo "$ASSET is already on $TAG — this run only proved the build."
+          else
+            gh release upload "$TAG" "$ASSET"
+          fi
+          gh release view "$TAG" --json url,assets --jq '"\(.url)", (.assets[] | "  \(.name) \(.size) bytes")'
+
+      - name: Keep the zip when the run is not a release
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: uberconv-win64
+          path: uberconv-*-win64.zip
+          if-no-files-found: error
