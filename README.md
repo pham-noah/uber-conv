@@ -280,3 +280,11 @@ The mark is a U-turn arrow that starts at a dot — a "u" for uberconv, and *fro
 ## License
 
 Apache-2.0 — see [LICENSE](LICENSE). Bundled FFmpeg builds keep their own licence (GPL builds are GPL; see `scripts/fetch-ffmpeg.sh`), and the logo in `assets/logo/` is covered by the same Apache-2.0 terms.
+
+
+## Working with agents
+
+Read this README and [`AGENTS.md`](AGENTS.md) before changing anything: a pre-tool-call hook in the
+maintainer's agent workspace refuses every call into this repo until both files have been read that
+session. Code lookup on this tree is **CodeGraph first** (`mcp__codegraph__codegraph_explore`), with
+Gortex second for impact and edit checks.
