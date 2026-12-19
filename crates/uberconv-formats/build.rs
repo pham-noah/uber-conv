@@ -1,7 +1,4 @@
-//! Links an optional bundled libheif when `UBERCONV_LIBHEIF_DIR` names an install
-//! prefix (`include/libheif/heif.h` plus `heif.lib`, `libheif.a` or
-//! `libheif.so`/`libheif.dylib`). Unset, Windows uses its system HEIF codec and
-//! other platforms report HEIC as unavailable.
+//! See `docs/adr/0006-libheif-build.md`.
 
 use std::path::PathBuf;
 

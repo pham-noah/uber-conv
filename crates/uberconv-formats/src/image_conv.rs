@@ -1,9 +1,4 @@
-//! Raster images (PNG, JPEG, GIF, BMP, TIFF, WebP, ICO) in-process, plus SVG input.
-//!
-//! * EXIF orientation is applied on decode, so phone photos don't come out sideways.
-//! * 16-bit sources are squashed to 8-bit where the target can't hold them.
-//! * WebP uses libwebp: lossy at the configured quality, lossless at 100.
-//! * SVG is rasterised with resvg at a resolution you control.
+//! See `docs/adr/0011-raster-images.md`.
 
 use std::{
     fs::{self, File},

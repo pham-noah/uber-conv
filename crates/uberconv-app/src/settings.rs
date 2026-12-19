@@ -82,7 +82,6 @@ impl Preset {
         };
         format!("q{} · {dim}", self.image_quality)
     }
-    /// Does the current settings match this preset's numbers?
     pub fn matches(&self, s: &Settings) -> bool {
         self.image_quality == s.image_quality
             && self.image_max_dimension == s.image_max_dimension

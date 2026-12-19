@@ -5,11 +5,7 @@ use std::sync::{
 
 use crate::error::{Error, Result};
 
-/// Cooperative cancellation, cheap to clone and share across threads.
-///
-/// Tokens form a tree: a [`child`](CancelToken::child) is cancelled when its
-/// parent is, but cancelling a child leaves the parent (and its siblings)
-/// alone. That's how "cancel this file" and "cancel everything" coexist.
+/// See `docs/adr/0004-cancel-token.md`.
 #[derive(Clone, Default, Debug)]
 pub struct CancelToken {
     flag: Arc<AtomicBool>,

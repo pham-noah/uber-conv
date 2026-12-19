@@ -641,11 +641,7 @@ impl ConverterApp {
         }
     }
 
-    /// (top, height) of the thumb for the virtualised queue.
-    ///
-    /// GPUI's list only knows the heights of rows it has measured, so pixel
-    /// totals are wrong for long queues. Position the thumb by item index and
-    /// estimate row height from the rows already scrolled past instead.
+    /// See `docs/adr/0024-virtual-queue-thumb.md`.
     fn list_thumb(list: &ListState, len: usize) -> Option<(f32, f32)> {
         let view = f32::from(list.viewport_bounds().size.height);
         if len == 0 || view <= 0.0 {

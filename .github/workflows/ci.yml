@@ -21,6 +21,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Comment lines per file only go down (scripts/comment-baseline.json). Seconds on Linux,
+  # and it runs apart from the Windows job so a ratchet failure is never a compile wait.
+  comments:
+    name: comment ratchet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/comment_ratchet.py
+
   windows:
     name: test + build (windows-latest)
     runs-on: windows-latest

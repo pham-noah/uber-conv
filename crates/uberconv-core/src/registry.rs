@@ -140,12 +140,7 @@ impl Registry {
             .collect()
     }
 
-    /// Cheapest chain of conversions (Dijkstra; lossy steps are penalised).
-    ///
-    /// Changing media family (e.g. video -> GIF) is only allowed as one direct
-    /// step. That keeps routes sensible: MP4 -> GIF and GIF -> MP4 are fine, but
-    /// MP4 -> GIF -> PNG or PNG -> GIF -> MP4 aren't offered just because GIF
-    /// happens to sit in the middle.
+    /// See `docs/adr/0002-conversion-planner.md`.
     pub fn plan(&self, from: Format, to: Format) -> Option<Plan> {
         if from == to {
             return None;
@@ -203,12 +198,7 @@ impl Registry {
         Some(Plan { steps })
     }
 
-    /// Convert many files at once.
-    ///
-    /// In-process ("light") conversions fan out across all CPU cores; anything
-    /// that goes through a heavy converter (FFmpeg) runs one at a time on its
-    /// own worker, since FFmpeg is multi-threaded already. `on_event` is called
-    /// on the calling thread, so it doesn't need to be `Sync`.
+    /// See `docs/adr/0003-batch-converters.md`.
     pub fn convert_batch<F>(
         &self,
         items: &[BatchItem],

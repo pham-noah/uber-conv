@@ -1,8 +1,4 @@
-//! Audio / video conversion through a bundled FFmpeg sidecar binary.
-//!
-//! We shell out instead of linking libav*: it keeps the build trivial, lets
-//! you ship whichever FFmpeg build (and licence) you want, and a crashing
-//! codec can't take the UI down with it.
+//! See `docs/adr/0009-ffmpeg-sidecar.md`.
 
 use std::{
     env, fs,
@@ -45,11 +41,7 @@ fn exe_name() -> &'static str {
     }
 }
 
-/// Where we look for FFmpeg, in order:
-/// 1. `$UBERCONV_FFMPEG`
-/// 2. next to the executable (`./ffmpeg`, `./binaries/ffmpeg`)
-/// 3. macOS bundle `../Resources/` and Linux `../lib/uberconv/`
-/// 4. `$PATH`
+/// See `docs/adr/0010-ffmpeg-lookup.md`.
 pub fn locate_ffmpeg() -> Option<PathBuf> {
     if let Some(p) = env::var_os("UBERCONV_FFMPEG").map(PathBuf::from) {
         if p.is_file() {

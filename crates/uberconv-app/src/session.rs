@@ -1,9 +1,4 @@
-//! The staged queue, on disk.
-//!
-//! Closing the window with two thousand files in the list used to lose all of
-//! them. Whatever has not run yet is written to `session.json` next to the
-//! settings and comes back on the next launch; results are not stored, because
-//! a converted file on disk is the result.
+//! See `docs/adr/0017-staged-queue.md`.
 
 use std::{env, fs, path::PathBuf};
 

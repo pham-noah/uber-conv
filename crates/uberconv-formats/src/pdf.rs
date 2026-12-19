@@ -1,13 +1,4 @@
-//! PDF <-> images.
-//!
-//! * PDF -> image: rendered with `hayro` (pure Rust, CPU) on a white page.
-//!   One page per conversion (`Options::pdf_page`), or every page at once with
-//!   `Options::pdf_all_pages` (page 1 keeps the planned name, the rest are
-//!   `name-002.png`, `name-003.png`, …).
-//! * image -> PDF: a PDF sized to the image at 150 dpi. JPEGs are embedded as-is
-//!   (no re-encoding); everything else is stored Flate-compressed, with a soft
-//!   mask when the image has transparency. [`images_to_pdf`] puts several images
-//!   into one document, one page each.
+//! See `docs/adr/0013-pdf.md`.
 
 use std::{
     fs::{self, File},
