@@ -9,13 +9,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pham-noah/uber-conv/releases/latest"><img alt="release: v0.4.0" src="assets/readme/badge-release.svg"></a>
+  <a href="https://github.com/pham-noah/uber-conv/releases/latest"><img alt="release: v0.5.0" src="assets/readme/badge-release.svg"></a>
   <img alt="runs on: Windows · Linux · macOS" src="assets/readme/badge-platform.svg">
   <a href="LICENSE"><img alt="licence: Apache-2.0" src="assets/readme/badge-licence.svg"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/pham-noah/uber-conv/releases/latest/download/uberconv-0.4.0-win64.zip"><img alt="Download for Windows: uberconv-0.4.0-win64.zip, 14.7 MB" src="assets/readme/button-download.svg"></a>
+  <a href="https://github.com/pham-noah/uber-conv/releases/latest/download/uberconv-0.5.0-win64.zip"><img alt="Download for Windows: uberconv-0.5.0-win64.zip, 14.7 MB" src="assets/readme/button-download.svg"></a>
   <br>
   <sub>Windows x64, 14.7 MB. Linux and macOS <a href="#build-from-source">build from source</a>.</sub>
 </p>
@@ -104,7 +104,7 @@ CSV          YAML -> JSON -> CSV  (lossy)
 
 > **Only download uberconv from this repository's Releases.** There is no other official download page.
 
-**Windows.** [Download `uberconv-0.4.0-win64.zip`](https://github.com/pham-noah/uber-conv/releases/latest/download/uberconv-0.4.0-win64.zip) (14.7 MB), unzip it, and run `scripts/install-windows.ps1` for a per-user install — no admin rights, no elevation. The binaries are unsigned, so SmartScreen may warn: **More info** → **Run anyway**.
+**Windows.** [Download `uberconv-0.5.0-win64.zip`](https://github.com/pham-noah/uber-conv/releases/latest/download/uberconv-0.5.0-win64.zip) (14.7 MB), unzip it, and run `scripts/install-windows.ps1` for a per-user install — no admin rights, no elevation. The binaries are unsigned, so SmartScreen may warn: **More info** → **Run anyway**.
 
 <details>
 <summary><b>What the installer does, and how to undo it</b></summary>
@@ -130,7 +130,7 @@ The context-menu verb takes `%1`, because Explorer doesn't expand `%*` in shell 
 Stable Rust **1.92 or newer** (declared by `hayro` 0.9). GPUI also needs platform libraries: Vulkan/Wayland/X11 dev packages on Linux, Xcode + Metal on macOS. Audio and video need an `ffmpeg` binary — see [Bundling FFmpeg](#under-the-hood).
 
 ```sh
-cargo test                       # core + formats + CLI, 61 tests
+cargo test                       # core + formats + CLI, 65 tests
 cargo run -p uberconv-cli -- --help
 cargo run -p uberconv-app        # the GPUI app
 cargo run -p uberconv-app -- a.png b.mp4   # ...with files pre-queued
@@ -265,7 +265,7 @@ uberconv targets yaml                          # what YAML can become, and by wh
 
 ## Status
 
-v0.4.0. **61 tests pass** (engine, every converter, the CLI, and the app's queue, session, search, file, watch and settings logic). Fixtures for EXIF, PDF, Word and archives were made by independent tools (PIL, python-docx, Python's `zipfile`/`tarfile`), and outputs were also checked with poppler, pypdf, python-docx and `ffprobe`. The HEIC test decodes libheif's own sample and checks the pixel size and that the result isn't blank.
+v0.5.0. **65 tests pass** (engine, every converter, the CLI, and the app's queue, session, search, file, watch and settings logic). Fixtures for EXIF, PDF, Word and archives were made by independent tools (PIL, python-docx, Python's `zipfile`/`tarfile`), and outputs were also checked with poppler, pypdf, python-docx and `ffprobe`. The HEIC test decodes libheif's own sample and checks the pixel size and that the result isn't blank.
 
 Exercised on real hardware (Windows 11): file dialogs opening at the remembered folder, a run from the GUI landing on disk, live light/dark switching, the settings overlay, per-file options, `Ctrl+O` / `Ctrl+Enter` / `Ctrl+,` / `Esc`, and the CLI end to end (`uberconv photo.heic out.png` → 1280×854). A virtual-display pass covered the rest of the queue behaviour: folders, 3,000-file queues, undo, drag-reorder, sorting, cancel, retry, ETA, both themes.
 
