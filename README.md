@@ -15,9 +15,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/pham-noah/uber-conv/releases/latest/download/uberconv-0.5.0-win64.zip"><img alt="Download for Windows: uberconv-0.5.0-win64.zip, 14.7 MB" src="assets/readme/button-download.svg"></a>
+  <a href="https://github.com/pham-noah/uber-conv/releases/latest/download/uberconv-0.5.0-win64.zip"><img alt="Download for Windows: uberconv-0.5.0-win64.zip, 16.1 MB" src="assets/readme/button-download.svg"></a>
   <br>
-  <sub>Windows x64, 14.7 MB. Linux and macOS <a href="#build-from-source">build from source</a>.</sub>
+  <sub>Windows x64, 16.1 MB. Linux and macOS <a href="#build-from-source">build from source</a>.</sub>
 </p>
 
 | **Routes, not pairs** | **One file, many outputs** | **A queue you can read** |
@@ -104,7 +104,7 @@ CSV          YAML -> JSON -> CSV  (lossy)
 
 > **Only download uberconv from this repository's Releases.** There is no other official download page.
 
-**Windows.** [Download `uberconv-0.5.0-win64.zip`](https://github.com/pham-noah/uber-conv/releases/latest/download/uberconv-0.5.0-win64.zip) (14.7 MB), unzip it, and run `scripts/install-windows.ps1` for a per-user install — no admin rights, no elevation. The binaries are unsigned, so SmartScreen may warn: **More info** → **Run anyway**.
+**Windows.** [Download `uberconv-0.5.0-win64.zip`](https://github.com/pham-noah/uber-conv/releases/latest/download/uberconv-0.5.0-win64.zip) (16.1 MB), unzip it, and run `scripts/install-windows.ps1` for a per-user install — no admin rights, no elevation. The binaries are unsigned, so SmartScreen may warn: **More info** → **Run anyway**.
 
 <details>
 <summary><b>What the installer does, and how to undo it</b></summary>
