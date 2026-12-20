@@ -9,8 +9,8 @@ use std::{
 };
 
 use gpui::{
-    px, ClipboardItem, Context, FocusHandle, ListAlignment, ListState, ScrollHandle, SharedString,
-    Window,
+    px, ClipboardItem, Context, FocusHandle, ListAlignment, ListState, Pixels, Point, ScrollHandle,
+    SharedString, Window,
 };
 use uberconv_core::{
     BatchEvent, BatchItem, CancelToken, Context as CoreContext, Error, Family, Format, Options,
@@ -22,6 +22,13 @@ use crate::{
     settings::{OutputMode, Settings, ThemeChoice},
     watch,
 };
+
+/// How long a removed row folds away before the queue drops it.
+pub const COLLAPSE_MS: u64 = 240;
+/// How far a row can slide before the delete action stops stretching.
+pub const SWIPE_MAX: f32 = 96.0;
+/// How far it has to slide to count as a delete on release.
+pub const SWIPE_COMMIT: f32 = 56.0;
 
 #[derive(Clone)]
 pub enum State {
@@ -73,6 +80,9 @@ pub struct Item {
     pub out_override: Option<PathBuf>,
     /// Pixel size read from the file header, for the size estimate.
     pub dims: Option<(u32, u32)>,
+    /// The row is folding away after a delete; it is dropped from the queue
+    /// once the collapse animation has run.
+    pub collapsing: Option<Instant>,
 }
 
 impl Item {
@@ -248,11 +258,27 @@ pub enum SortKey {
     Type,
 }
 
+#[derive(Clone)]
 pub struct Notice {
     pub msg: String,
     pub seq: u64,
     /// Show an Undo button.
     pub undo: bool,
+}
+
+/// Payload of a horizontal swipe on a row body (distinct from the grip's
+/// reorder drag, so dropping one never hits the other's handler).
+#[derive(Clone)]
+pub struct RowSwipe {
+    pub id: u64,
+}
+
+/// A theme change that is still wiping across the window: `old_light` is the
+/// palette the click came from, `origin` the click point the ink spreads from.
+pub struct ThemeWipe {
+    pub old_light: bool,
+    pub started: Instant,
+    pub origin: Point<Pixels>,
 }
 
 enum Event {
@@ -284,7 +310,25 @@ pub struct ConverterApp {
     pub focus: FocusHandle,
     pub settings_scroll: ScrollHandle,
     pub notice: Option<Notice>,
+    /// Older notices, newest last, shown as a pile behind the current one.
+    pub notice_stack: Vec<Notice>,
+    /// The notice pile is expanded by hovering it.
+    pub toast_open: bool,
     notice_seq: u64,
+    /// An expanding ink wipe from the last theme toggle.
+    pub theme_wipe: Option<ThemeWipe>,
+    /// Row being dragged to a new position, and the row it is hovering with
+    /// which side the gap opens on (true = after it).
+    pub dragging: Option<u64>,
+    pub drag_over: Option<(u64, bool)>,
+    /// Capability card under the pointer: its icon stack fans out, the others
+    /// step back in depth.
+    pub hover_family: Option<Family>,
+    /// Horizontal swipe on a row: (item id, pixels slid left). Past
+    /// `SWIPE_COMMIT` releasing deletes the row.
+    pub swipe: Option<(u64, f32)>,
+    /// Where the pointer went down on a row, so a drag can become a swipe.
+    pub press: Option<(u64, Point<Pixels>)>,
     /// Reversible steps, newest last.
     undo: Vec<Undo>,
     pub sort: Option<(SortKey, bool)>,
@@ -344,7 +388,15 @@ impl ConverterApp {
             focus: cx.focus_handle(),
             settings_scroll: ScrollHandle::new(),
             notice: None,
+            notice_stack: Vec::new(),
+            toast_open: false,
             notice_seq: 0,
+            theme_wipe: None,
+            dragging: None,
+            drag_over: None,
+            hover_family: None,
+            swipe: None,
+            press: None,
             undo: Vec::new(),
             sort: None,
             filter: Filter::All,
@@ -475,10 +527,18 @@ impl ConverterApp {
         self.items.iter().position(|i| i.id == id)
     }
 
-    /// Show a short-lived message at the bottom of the window.
+    /// Show a short-lived message at the bottom of the window. Notices pile up:
+    /// the previous one slides behind the new one, and hovering the pile spreads
+    /// them out.
     pub fn flash(&mut self, msg: String, undo: bool, cx: &mut Context<Self>) {
         self.notice_seq += 1;
         let seq = self.notice_seq;
+        if let Some(old) = self.notice.take() {
+            self.notice_stack.push(old);
+            if self.notice_stack.len() > 2 {
+                self.notice_stack.remove(0);
+            }
+        }
         self.notice = Some(Notice { msg, seq, undo });
         let lifetime = if undo {
             Duration::from_secs(8)
@@ -488,8 +548,24 @@ impl ConverterApp {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(lifetime).await;
             let _ = this.update(cx, |this, cx| {
+                let mut changed = false;
                 if this.notice.as_ref().is_some_and(|n| n.seq == seq) {
                     this.notice = None;
+                    // Promote the newest behind it once the front one expires.
+                    if let Some(old) = this.notice_stack.pop() {
+                        this.notice = Some(old);
+                    }
+                    changed = true;
+                }
+                let before = this.notice_stack.len();
+                this.notice_stack.retain(|n| n.seq != seq);
+                if this.notice_stack.len() != before {
+                    changed = true;
+                }
+                if changed {
+                    if this.notice.is_none() && this.notice_stack.is_empty() {
+                        this.toast_open = false;
+                    }
                     cx.notify();
                 }
             });
@@ -506,6 +582,10 @@ impl ConverterApp {
     }
 
     /// Called from `render`: remember the window size, saving at most once a second.
+    pub fn last_size_public(&self) -> (f32, f32) {
+        self.last_size.unwrap_or((880.0, 720.0))
+    }
+
     pub fn track_window(&mut self, w: f32, h: f32) {
         if self.last_size != Some((w, h)) {
             self.last_size = Some((w, h));
@@ -785,6 +865,7 @@ impl ConverterApp {
                 chips_open: false,
                 out_override: None,
                 dims: None,
+                collapsing: None,
             });
             if from.is_some_and(|f| f.family() == Family::Image) {
                 probe.push((
@@ -1012,25 +1093,88 @@ impl ConverterApp {
         cx.notify();
     }
 
-    /// Remove one file; Undo (Ctrl+Z) brings it back.
+    /// Remove one file; Undo (Ctrl+Z) brings it back. The row folds away first,
+    /// then leaves the queue and the list closes the gap.
     pub fn remove(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(ix) = self.index_of(id) else { return };
-        if self.items[ix].in_flight() {
+        if self.items[ix].in_flight() || self.items[ix].collapsing.is_some() {
             return;
         }
-        let item = self.items.remove(ix);
-        let name = item.name();
-        if self.picked == Some(id) {
-            // Keep the keyboard on the queue: the next row, or the one above.
-            self.picked = self
-                .items
-                .get(ix)
-                .or_else(|| self.items.last())
-                .map(|i| i.id);
+        self.collapse_out(vec![id], false, cx);
+    }
+
+    /// Start the fold-away for a set of rows; after the animation has run the
+    /// queue is rebuilt, one undo step covers the whole set, and the notice
+    /// says what happened.
+    fn collapse_out(&mut self, ids: Vec<u64>, cleared: bool, cx: &mut Context<Self>) {
+        let mut marked = 0usize;
+        for id in &ids {
+            if let Some(ix) = self.index_of(*id) {
+                if !self.items[ix].in_flight() && self.items[ix].collapsing.is_none() {
+                    self.items[ix].collapsing = Some(Instant::now());
+                    marked += 1;
+                }
+            }
         }
-        self.push_undo(Undo::Removed(vec![(ix, item)]));
+        if marked == 0 {
+            return;
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(COLLAPSE_MS))
+                .await;
+            let _ = this.update(cx, |this, cx| this.finish_collapse(&ids, cleared, cx));
+        })
+        .detach();
+    }
+
+    fn finish_collapse(&mut self, ids: &[u64], cleared: bool, cx: &mut Context<Self>) {
+        let wanted: HashSet<u64> = ids.iter().copied().collect();
+        let mut group: Vec<(usize, Item)> = Vec::new();
+        let mut rest = Vec::with_capacity(self.items.len());
+        for (ix, item) in std::mem::take(&mut self.items).into_iter().enumerate() {
+            if wanted.contains(&item.id) && item.collapsing.is_some() {
+                group.push((ix, item));
+            } else {
+                rest.push(item);
+            }
+        }
+        self.items = rest;
+        if group.is_empty() {
+            cx.notify();
+            return;
+        }
+        let n = group.len();
+        let name = if n == 1 {
+            Some(group[0].1.name())
+        } else {
+            None
+        };
+        self.multi.retain(|id| self.items.iter().any(|i| i.id == *id));
+        if self.picked.is_none_or(|p| wanted.contains(&p)) {
+            self.picked = if !cleared && n == 1 {
+                self.items
+                    .get(group[0].0)
+                    .or_else(|| self.items.last())
+                    .map(|i| i.id)
+            } else {
+                self.items.first().map(|i| i.id)
+            };
+        }
+        if cleared {
+            self.summary = None;
+        }
+        self.push_undo(Undo::Removed(group));
         self.save_session();
-        self.flash(format!("Removed {name}"), true, cx);
+        let msg = if cleared {
+            format!("Cleared {n} file{}", if n == 1 { "" } else { "s" })
+        } else if let Some(name) = name {
+            format!("Removed {name}")
+        } else {
+            format!("Removed {n} files")
+        };
+        self.flash(msg, true, cx);
         self.requeue(cx);
     }
 
@@ -1042,29 +1186,16 @@ impl ConverterApp {
     }
 
     pub fn clear_finished(&mut self, cx: &mut Context<Self>) {
-        let mut kept = Vec::new();
-        let mut group = Vec::new();
-        for (ix, item) in std::mem::take(&mut self.items).into_iter().enumerate() {
-            if matches!(item.state, State::Done { .. } | State::Cancelled) {
-                group.push((ix, item));
-            } else {
-                kept.push(item);
-            }
+        let ids: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|i| matches!(i.state, State::Done { .. } | State::Cancelled))
+            .map(|i| i.id)
+            .collect();
+        if ids.is_empty() {
+            return;
         }
-        self.items = kept;
-        self.summary = None;
-        self.save_session();
-        let n = group.len();
-        if n > 0 {
-            self.picked = self.items.first().map(|i| i.id);
-            self.push_undo(Undo::Removed(group));
-            self.flash(
-                format!("Cleared {n} file{}", if n == 1 { "" } else { "s" }),
-                true,
-                cx,
-            );
-        }
-        self.requeue(cx);
+        self.collapse_out(ids, true, cx);
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -1297,8 +1428,86 @@ impl ConverterApp {
         }
     }
 
-    pub fn set_theme(&mut self, theme: ThemeChoice, cx: &mut Context<Self>) {
+    /// Theme picker in the header: remember where the click was so the new
+    /// theme can wipe out from that point.
+    pub fn set_theme_at(&mut self, theme: ThemeChoice, origin: Point<Pixels>, cx: &mut Context<Self>) {
+        let old_light = crate::theme::t().light;
+        self.theme_wipe = Some(ThemeWipe {
+            old_light,
+            started: Instant::now(),
+            origin,
+        });
         self.tweak(cx, |s| s.theme = theme);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(600)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.theme_wipe = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A drag started on a row body: the delete action starts stretching in.
+    pub fn begin_swipe(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.dragging.is_none() && self.swipe.is_none() {
+            self.swipe = Some((id, 0.0));
+            cx.notify();
+        }
+    }
+
+    /// Start lifting a row: the floating preview and the gap in the list.
+    pub fn begin_drag(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.dragging = Some(id);
+        self.drag_over = None;
+        cx.notify();
+    }
+
+    /// Pointer moved over another row while dragging: open the gap on the
+    /// near side of that row.
+    pub fn drag_over_row(&mut self, target: u64, after: bool, cx: &mut Context<Self>) {
+        let next = (target, after);
+        if self.dragging.is_some() && self.dragging != Some(target) && self.drag_over != Some(next) {
+            self.drag_over = Some(next);
+            cx.notify();
+        }
+    }
+
+    /// Drag finished (dropped or cancelled): forget the lift and its gap.
+    pub fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.dragging.is_some() || self.drag_over.is_some() {
+            self.dragging = None;
+            self.drag_over = None;
+            cx.notify();
+        }
+    }
+
+    /// Pointer moved while a row is pressed: a leftward move slides the row
+    /// and stretches the delete action in behind it.
+    pub fn swipe_row(&mut self, id: u64, x: Pixels, cx: &mut Context<Self>) {
+        let Some((press_id, start)) = self.press else { return };
+        if press_id != id || self.items.iter().any(|i| i.id == id && i.in_flight()) {
+            return;
+        }
+        let dx = x - start.x;
+        let offset = (-f32::from(dx)).clamp(0.0, SWIPE_MAX);
+        let next = if offset > 3.0 { Some((id, offset)) } else { None };
+        if self.swipe != next {
+            self.swipe = next;
+            cx.notify();
+        }
+    }
+
+    /// Release after a swipe: far enough commits the delete, otherwise the row
+    /// slides back by clearing the offset.
+    pub fn end_swipe(&mut self, cx: &mut Context<Self>) {
+        self.press = None;
+        if let Some((id, offset)) = self.swipe.take() {
+            cx.notify();
+            if offset >= SWIPE_COMMIT {
+                self.remove(id, cx);
+            }
+        }
     }
 
     pub fn toggle_help(&mut self, cx: &mut Context<Self>) {
@@ -1311,7 +1520,7 @@ impl ConverterApp {
     pub fn convertible(&self) -> usize {
         self.items
             .iter()
-            .filter(|i| i.can_start() && self.shown(i))
+            .filter(|i| i.can_start() && self.shown(i) && i.collapsing.is_none())
             .count()
     }
 
@@ -1851,24 +2060,8 @@ impl ConverterApp {
             return;
         }
         // One undo step for the whole span, like every other bulk action.
-        let mut group: Vec<(usize, Item)> = Vec::new();
-        for id in &ids {
-            if let Some(ix) = self.index_of(*id) {
-                if !self.items[ix].in_flight() {
-                    group.push((ix, self.items.remove(ix)));
-                }
-            }
-        }
-        if group.is_empty() {
-            return;
-        }
-        let n = group.len();
-        self.picked = self.items.first().map(|i| i.id);
         self.multi.clear();
-        self.push_undo(Undo::Removed(group));
-        self.save_session();
-        self.flash(format!("Removed {n} files"), true, cx);
-        self.requeue(cx);
+        self.collapse_out(ids, false, cx);
     }
 
     /// ← →: walk the format chips of the picked row while its list is open.

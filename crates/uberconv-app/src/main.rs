@@ -10,6 +10,7 @@ mod app;
 mod assets;
 mod dialogs;
 mod files;
+mod motion;
 mod session;
 mod settings;
 mod theme;

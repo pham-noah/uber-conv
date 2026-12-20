@@ -324,10 +324,15 @@ pub struct DragPreview {
 
 impl Render for DragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // The lifted row's ghost: a full card surface with a deep shadow and a
+        // bright edge, so it reads as picked up rather than as a small chip.
         div()
-            .px(px(12.))
-            .py(px(8.))
-            .rounded_lg()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px(px(14.))
+            .py(px(10.))
+            .rounded_xl()
             .bg(th::raised())
             .border_1()
             .border_color(rgb(th::CYAN))
@@ -336,6 +341,18 @@ impl Render for DragPreview {
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(th::text())
+            .child(icon("icons/grip.svg", 13., rgb(th::CYAN)))
             .child(self.label.clone())
+            .child(div().text_xs().text_color(th::muted()).child("Moving"))
+    }
+}
+
+/// Invisible drag ghost for a row swipe: the row itself slides, so nothing
+/// should follow the pointer.
+pub struct SwipeGhost;
+
+impl Render for SwipeGhost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().size(px(1.))
     }
 }

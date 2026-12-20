@@ -3,17 +3,18 @@
 use std::collections::BTreeMap;
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, list, prelude::*, px, relative, rgb, AnyElement,
-    Context, ExternalPaths, FontWeight, ListState, MouseButton, ScrollHandle, SharedString, Window,
-    WindowAppearance,
+    div, linear_color_stop, linear_gradient, list, prelude::*, px, relative, rgb, Animation,
+    AnimationExt, AnyElement, ClickEvent, Context, ExternalPaths, FontWeight, ListState,
+    MouseButton, Pixels, Point, ScrollHandle, SharedString, Window, WindowAppearance,
 };
 use uberconv_core::{Family, Format};
 
 use crate::{
     actions::*,
-    app::{ConverterApp, Filter, Item, Relevant, SortKey, State},
+    app::{self, ConverterApp, Filter, Item, Relevant, RowSwipe, SortKey, State, SWIPE_COMMIT},
     assets::FONT_FAMILY,
     files,
+    motion,
     settings::{OutputMode, ThemeChoice},
     theme as th,
     ui::*,
@@ -242,7 +243,8 @@ impl ConverterApp {
 
     // ───────────────────────── empty state ─────────────────────────
 
-    fn render_capabilities(&self) -> impl IntoElement {
+    fn render_capabilities(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let hovered_family = self.hover_family;
         let cards: Vec<AnyElement> = [
             Family::Image,
             Family::Audio,
@@ -260,7 +262,22 @@ impl ConverterApp {
                 .filter(|f| f.family() == fam)
                 .map(|f| f.name())
                 .collect();
-            div()
+            let focused = hovered_family == Some(fam);
+            // Carousel depth: with one card under the pointer the others step
+            // back (dim, sit lower), and that card lifts to the front.
+            let (target_opacity, target_top) = match hovered_family {
+                None => (1.0, 0.0),
+                Some(_) if focused => (1.0, -2.0),
+                Some(_) => (0.5, 4.0),
+            };
+            let depth_id = SharedString::from(format!(
+                "depth-{}-{}",
+                fam.name(),
+                hovered_family.map(|f| f.name()).unwrap_or("-")
+            ));
+            let card = div()
+                .id(SharedString::from(format!("cap-{}", fam.name())))
+                .relative()
                 .flex_1()
                 .min_w(px(150.))
                 .max_w(px(320.))
@@ -271,14 +288,30 @@ impl ConverterApp {
                 .rounded_xl()
                 .bg(th::panel())
                 .border_1()
-                .border_color(th::line())
+                .border_color(if focused {
+                    th::with_alpha(color, 0x99)
+                } else {
+                    th::line()
+                })
+                .when(focused, |d| d.shadow_lg())
                 .when(needs_ffmpeg, |d| d.opacity(0.6))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered {
+                        if this.hover_family != Some(fam) {
+                            this.hover_family = Some(fam);
+                            cx.notify();
+                        }
+                    } else if this.hover_family == Some(fam) {
+                        this.hover_family = None;
+                        cx.notify();
+                    }
+                }))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(icon_tile(th::family_icon(fam), color, 30.))
+                        .child(fan_icon(fam, color, focused))
                         .child(
                             div()
                                 .text_sm()
@@ -295,8 +328,17 @@ impl ConverterApp {
                         } else {
                             names.join(" · ")
                         })),
-                )
-                .into_any_element()
+                );
+            card.with_animation(
+                depth_id,
+                Animation::new(std::time::Duration::from_millis(170))
+                    .with_easing(motion::ease_out_cubic),
+                move |el, d| {
+                    el.opacity(1.0 + (target_opacity - 1.0) * d)
+                        .top(px(target_top * d))
+                },
+            )
+            .into_any_element()
         })
         .collect();
 
@@ -703,8 +745,46 @@ impl ConverterApp {
         let Some(&ix) = self.visible.get(row) else {
             return div().into_any_element();
         };
+        let id = self.items[ix].id;
+        let collapsing = self.items[ix].collapsing.is_some();
         let card = self.render_item(&self.items[ix], cx);
-        div().pb(px(12.)).pr(px(12.)).child(card).into_any_element()
+        if collapsing {
+            // Delete collapse: the row folds to zero height at the exact height
+            // it last had, then `finish_collapse` drops it and the list closes.
+            let h = motion::measured_height(id).unwrap_or(160.0) + 12.0;
+            let anim = Animation::new(std::time::Duration::from_millis(app::COLLAPSE_MS))
+                .with_easing(motion::ease_in_out_cubic);
+            return div()
+                .pr(px(12.))
+                .overflow_hidden()
+                .child(card)
+                .with_animation(
+                    SharedString::from(format!("collapse-{id}")),
+                    anim,
+                    move |el, d| el.h(px(h * (1.0 - d))).opacity(1.0 - d),
+                )
+                .into_any_element();
+        }
+        // Drag lift: the list parts around the drop target, opening a cyan
+        // line on the side the row will land.
+        let gap = |d: gpui::Div| {
+            d.child(
+                div().h(px(9.)).px(px(12.)).child(
+                    div()
+                        .h(px(2.))
+                        .w_full()
+                        .rounded_full()
+                        .bg(rgb(th::CYAN)),
+                ),
+            )
+        };
+        let gap_before = matches!(self.drag_over, Some((t, false)) if t == id);
+        let gap_after = matches!(self.drag_over, Some((t, true)) if t == id);
+        div()
+            .when(gap_before, gap)
+            .child(div().pb(px(12.)).pr(px(12.)).child(card))
+            .when(gap_after, gap)
+            .into_any_element()
     }
 
     /// The chevron that opens and closes a row's full format list.
@@ -804,6 +884,14 @@ impl ConverterApp {
         let drag_label = SharedString::from(file_name.clone());
         let options_panel = (item.options_open && relevant.any() && !in_flight)
             .then(|| self.render_item_options(item, &relevant, cx));
+        let weak = cx.weak_entity();
+        // Swipe: pixels the row is slid left, revealing the delete action.
+        let swipe_offset = self
+            .swipe
+            .filter(|(sid, _)| *sid == id)
+            .map(|(_, o)| o)
+            .unwrap_or(0.0);
+        let lifted = self.dragging == Some(id);
 
         // (progress fraction, status text, colour, icon)
         let (fraction, status, status_color, status_icon) = match &item.state {
@@ -928,6 +1016,39 @@ impl ConverterApp {
             }
         } else {
             status
+        };
+        // A finished row decodes into its "Saved as …" line; a running row's
+        // percentage rolls digit by digit instead.
+        let status_text = if done {
+            motion::decode(&format!("status-{id}"), &status)
+        } else {
+            status
+        };
+        let eta_suffix = self
+            .eta()
+            .map(|d| format!(" · ~{} left", short_duration(d)))
+            .unwrap_or_default();
+        let status_el: AnyElement = if let State::Running(p) = &item.state {
+            if item.cancelling || multi_out {
+                div()
+                    .child(SharedString::from(status_text))
+                    .into_any_element()
+            } else {
+                let pct = (*p * 100.0).clamp(0.0, 100.0) as u32;
+                div()
+                    .flex()
+                    .items_center()
+                    .child("Converting… ")
+                    .child(motion::pct_label(&format!("row-{id}"), pct, 12.0, status_color))
+                    .when(!eta_suffix.is_empty(), |d| {
+                        d.child(SharedString::from(eta_suffix))
+                    })
+                    .into_any_element()
+            }
+        } else {
+            div()
+                .child(SharedString::from(status_text))
+                .into_any_element()
         };
 
         // Formats: the targets you picked stay on the row, the rest of the list
@@ -1176,8 +1297,11 @@ impl ConverterApp {
             _ => None,
         };
 
-        div()
+        let card = div()
             .id(SharedString::from(format!("card-{id}")))
+            .relative()
+            .w_full()
+            .left(px(-swipe_offset))
             .flex()
             .flex_col()
             // Tight on purpose: the queue is a list, and a list you can only
@@ -1190,16 +1314,53 @@ impl ConverterApp {
             .border_1()
             .when(picked, |d| d.border_color(th::with_alpha(th::VIOLET, 0xaa)))
             .when(!picked, |d| d.border_color(th::line()))
+            .when(lifted, |d| {
+                d.shadow_lg().border_color(rgb(th::CYAN)).opacity(0.86)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                    this.press = Some((id, ev.position));
                     this.pick_with(id, ev.modifiers.shift, cx)
                 }),
             )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    if this.swipe.is_some() {
+                        this.end_swipe(cx);
+                    } else {
+                        this.press = None;
+                    }
+                }),
+            )
+            .on_drag(RowSwipe { id }, {
+                let weak = weak.clone();
+                move |_, _, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.begin_swipe(id, cx));
+                    cx.new(|_| SwipeGhost)
+                }
+            })
+            .on_drag_move::<RowSwipe>(cx.listener(
+                move |this, ev: &gpui::DragMoveEvent<RowSwipe>, _, cx| {
+                    let dragged = ev.drag(cx).id;
+                    this.swipe_row(dragged, ev.event.position.x, cx);
+                },
+            ))
+            .on_drag_move::<DraggedItem>(cx.listener(
+                move |this, ev: &gpui::DragMoveEvent<DraggedItem>, _, cx| {
+                    let after = f32::from(ev.event.position.y)
+                        > f32::from(ev.bounds.origin.y) + f32::from(ev.bounds.size.height) / 2.0;
+                    this.drag_over_row(id, after, cx);
+                },
+            ))
             .drag_over::<DraggedItem>(|s, _, _, _| s.border_color(rgb(th::CYAN)))
             .on_drop(cx.listener(move |this, dragged: &DraggedItem, _, cx| {
+                this.end_drag(cx);
                 this.move_item(dragged.id, id, cx)
             }))
+            // Remembers this card's laid-out height for its eventual collapse.
+            .child(motion::measure_row(id))
             // header row
             .child(
                 div()
@@ -1218,10 +1379,14 @@ impl ConverterApp {
                                     id,
                                     label: drag_label,
                                 },
-                                |d, _, _, cx| {
-                                    cx.new(|_| DragPreview {
-                                        label: d.label.clone(),
-                                    })
+                                {
+                                    let weak = weak.clone();
+                                    move |d, _, _, cx| {
+                                        let _ = weak.update(cx, |this, cx| this.begin_drag(id, cx));
+                                        cx.new(|_| DragPreview {
+                                            label: d.label.clone(),
+                                        })
+                                    }
                                 },
                             )
                             .child(icon("icons/grip.svg", 14., th::faint())),
@@ -1369,7 +1534,11 @@ impl ConverterApp {
                     .text_xs()
                     .text_color(status_color)
                     .when_some(status_icon, |d, path| {
-                        d.child(icon(path, 14., status_color))
+                        d.child(if path == "icons/check.svg" {
+                            motion::drawn_check(&format!("check-{id}"), 14., th::good())
+                        } else {
+                            icon(path, 14., status_color).into_any_element()
+                        })
                     })
                     .child(
                         div()
@@ -1378,7 +1547,7 @@ impl ConverterApp {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .child(SharedString::from(status)),
+                            .child(status_el),
                     )
                     .when_some(size_delta, |d, (text, good)| {
                         d.child(
@@ -1390,8 +1559,55 @@ impl ConverterApp {
                     })
                     .children(actions),
             )
-            .children(error_box)
-            .into_any_element()
+            .children(error_box);
+
+        // Lift: the dragged card floats up a few pixels while its preview chip
+        // follows the pointer and the list opens a gap at the drop target.
+        let card = card.with_animation(
+            SharedString::from(format!("lift-{id}-{lifted}")),
+            Animation::new(std::time::Duration::from_millis(140))
+                .with_easing(motion::ease_out_cubic),
+            move |el, d| el.top(px(if lifted { -3.0 * d } else { 0.0 })),
+        );
+
+        // Swipe: behind the sliding card, the delete action stretches in from
+        // zero width to exactly as far as the row has moved.
+        let outer = div()
+            .relative()
+            .w_full()
+            .rounded_xl()
+            .when(swipe_offset > 0.0, |d| d.overflow_hidden())
+            .when(swipe_offset > 0.0, |d| {
+                let strong = swipe_offset >= SWIPE_COMMIT;
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .bottom_0()
+                        .w(px(swipe_offset))
+                        .bg(th::with_alpha(
+                            th::t().bad,
+                            if strong { 0x66 } else { 0x30 },
+                        ))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_1()
+                        .child(icon("icons/x.svg", 15., rgb(0xffffff)))
+                        .when(swipe_offset > 46.0, |d| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xffffff))
+                                    .child("Remove"),
+                            )
+                        }),
+                )
+            })
+            .child(card);
+        outer.into_any_element()
     }
 
     /// Per-file options: only the controls that matter for this file's target.
@@ -1578,18 +1794,35 @@ impl ConverterApp {
 
         let left: AnyElement = if self.busy {
             let (finished, batch_total, fraction) = self.batch_progress();
+            let pct = (fraction * 100.0).clamp(0.0, 100.0) as u32;
+            let eta = self
+                .eta()
+                .map(|d| format!(" · ~{} left", short_duration(d)))
+                .unwrap_or_default();
             div()
                 .flex()
                 .items_center()
                 .gap_3()
                 .child(
-                    div().text_sm().text_color(th::muted()).child(format!(
-                        "{finished} of {batch_total} done · {}%{}",
-                        (fraction * 100.0) as u32,
-                        self.eta()
-                            .map(|d| format!(" · ~{} left", short_duration(d)))
-                            .unwrap_or_default()
-                    )),
+                    div()
+                        .flex()
+                        .items_center()
+                        .text_sm()
+                        .text_color(th::muted())
+                        .child(motion::odometer(
+                            "foot-done",
+                            &finished.to_string(),
+                            14.0,
+                            th::muted(),
+                        ))
+                        .child(SharedString::from(format!(" of {batch_total} done · ")))
+                        .child(motion::odometer(
+                            "foot-pct",
+                            &format!("{pct}%"),
+                            14.0,
+                            th::muted(),
+                        ))
+                        .when(!eta.is_empty(), |d| d.child(SharedString::from(eta))),
                 )
                 .child(
                     div()
@@ -1608,22 +1841,21 @@ impl ConverterApp {
                 )
                 .into_any_element()
         } else if let Some((text, ok)) = &self.summary {
+            // The batch's closing line decodes in once, so "converted" visibly
+            // resolves instead of appearing as a finished sentence.
+            let shown = motion::decode("summary", text);
             div()
                 .flex()
                 .items_center()
                 .gap_2()
                 .text_sm()
                 .text_color(if *ok { th::good() } else { th::warn() })
-                .child(icon(
-                    if *ok {
-                        "icons/check.svg"
-                    } else {
-                        "icons/alert.svg"
-                    },
-                    15.,
-                    if *ok { th::good() } else { th::warn() },
-                ))
-                .child(SharedString::from(text.clone()))
+                .child(if *ok {
+                    motion::drawn_check("summary-check", 15., th::good())
+                } else {
+                    icon("icons/alert.svg", 15., th::warn()).into_any_element()
+                })
+                .child(SharedString::from(shown))
                 .into_any_element()
         } else {
             div()
@@ -1710,6 +1942,107 @@ impl ConverterApp {
                     .child(clear)
                     .child(main_button),
             )
+    }
+
+    /// Notices as a pile: the newest is in front, older ones peek from behind
+    /// it, and hovering the pile spreads them out to be read.
+    fn render_toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut list: Vec<(String, u64, bool, bool)> = Vec::new();
+        for n in &self.notice_stack {
+            list.push((n.msg.clone(), n.seq, n.undo, false));
+        }
+        if let Some(n) = &self.notice {
+            list.push((n.msg.clone(), n.seq, n.undo, true));
+        }
+        if list.is_empty() {
+            return None;
+        }
+        let total = list.len();
+        let open = self.toast_open;
+        let mut children: Vec<AnyElement> = Vec::with_capacity(total);
+        for (idx, (msg, seq, undo, newest)) in list.into_iter().enumerate() {
+            let i = total - 1 - idx; // 0 = newest, 1 = one behind it
+            let collapsed = 6.0 * i as f32;
+            let expanded = 46.0 * i as f32;
+            // Built where it is coming FROM; the animator moves to where it is
+            // heading, so closing the pile animates back down too.
+            let (from_y, to_y) = if open {
+                (collapsed, expanded)
+            } else {
+                (expanded, collapsed)
+            };
+            let pill = div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl(px(14.))
+                .pr(px(if newest && undo { 6. } else { 14. }))
+                .py(px(6.))
+                .mx(px(if !newest && !open { 24. } else { 0. }))
+                .rounded_full()
+                .bg(th::raised())
+                .border_1()
+                .border_color(if newest {
+                    th::with_alpha(th::VIOLET, 0x77)
+                } else {
+                    th::line()
+                })
+                .shadow_md()
+                .text_sm()
+                .when(newest, |p| p.shadow_lg())
+                .child(SharedString::from(msg))
+                .when(newest && undo, |p| {
+                    p.child(
+                        text_button(
+                            "undo",
+                            "Undo",
+                            Some("icons/undo.svg"),
+                            format!("Undo  ({}Z)", mod_key()),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+                    )
+                });
+            let entered = pill.with_animation(
+                SharedString::from(format!("toast-in-{seq}")),
+                Animation::new(std::time::Duration::from_millis(200))
+                    .with_easing(motion::ease_out_cubic),
+                move |el, d| el.opacity(d).top(px((1.0 - d) * 10.0)),
+            );
+            children.push(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(from_y))
+                    .flex()
+                    .justify_center()
+                    .child(entered)
+                    .with_animation(
+                        SharedString::from(format!("toast-{seq}-{i}-{open}")),
+                        Animation::new(std::time::Duration::from_millis(190))
+                            .with_easing(motion::ease_out_cubic),
+                        move |el, d| el.bottom(px(from_y + (to_y - from_y) * d)),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let pile = div()
+            .id("toast-pile")
+            .occlude()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(84.))
+            .h(px(if open { 168. } else { 54. }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if this.toast_open != *hovered {
+                    this.toast_open = *hovered;
+                    cx.notify();
+                }
+            }))
+            .children(children);
+        Some(pile.into_any_element())
     }
 
     // ───────────────────────── shortcuts sheet ─────────────────────────
@@ -2245,7 +2578,73 @@ fn theme_button(
     icon_button(id, path, hint)
         .size(px(24.))
         .when(current == choice, |b| b.bg(th::wash_hi()))
-        .on_click(cx.listener(move |this, _, _, cx| this.set_theme(choice, cx)))
+        .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+            let origin = match ev {
+                ClickEvent::Mouse(m) => m.down.position,
+                ClickEvent::Keyboard(_) => this.theme_keyboard_origin(),
+            };
+            this.set_theme_at(choice, origin, cx)
+        }))
+}
+
+/// Where the wipe starts when the theme is picked with the keyboard: the
+/// middle of the switch, at the top of the window.
+impl ConverterApp {
+    pub fn theme_keyboard_origin(&self) -> Point<Pixels> {
+        let (w, _) = self.last_size_public();
+        Point { x: px(w / 2.0), y: px(36.0) }
+    }
+}
+
+/// The family's icon as a stacked deck: at rest three tiles sit almost on top
+/// of each other; on hover they fan out to either side.
+fn fan_icon(fam: Family, color: u32, spread: bool) -> AnyElement {
+    let mut tiles: Vec<AnyElement> = Vec::new();
+    for k in [-1i32, 1, 0] {
+        let (rest_x, rest_y, rest_a) = if k == 0 {
+            (0.0, 0.0, 1.0)
+        } else {
+            (k as f32 * 2.0, 0.0, 0.72)
+        };
+        let (fan_x, fan_y, fan_a) = if k == 0 {
+            (0.0, 0.0, 1.0)
+        } else {
+            (k as f32 * 15.0, 2.0, 0.92)
+        };
+        let (tx, ty, ta) = if spread {
+            (fan_x, fan_y, fan_a)
+        } else {
+            (rest_x, rest_y, rest_a)
+        };
+        let tile = icon_tile(th::family_icon(fam), color, 30.)
+            .relative()
+            .left(px(rest_x))
+            .top(px(rest_y))
+            .opacity(rest_a);
+        tiles.push(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .child(tile.with_animation(
+                    SharedString::from(format!("fan-{}-{k}-{spread}", fam.name())),
+                    Animation::new(std::time::Duration::from_millis(230))
+                        .with_easing(motion::ease_out_cubic),
+                    move |el, d| {
+                        el.left(px(rest_x + (tx - rest_x) * d))
+                            .top(px(rest_y + (ty - rest_y) * d))
+                            .opacity(rest_a + (ta - rest_a) * d)
+                    },
+                ))
+                .into_any_element(),
+        );
+    }
+    div()
+        .relative()
+        .flex_none()
+        .size(px(34.))
+        .children(tiles)
+        .into_any_element()
 }
 
 fn short_duration(d: std::time::Duration) -> String {
@@ -2280,6 +2679,17 @@ impl Render for ConverterApp {
         // Keep the native handle so a finished batch can flash the taskbar.
         files::remember_window(window);
 
+        // A drag that ended anywhere drops its lift and swipes; a decode still
+        // running asks for the next frame.
+        if self.dragging.is_some() && !cx.has_active_drag() {
+            self.end_drag(cx);
+        }
+        if self.swipe.is_some() && !cx.has_active_drag() {
+            self.end_swipe(cx);
+        }
+        if motion::any_decoding() {
+            window.request_animation_frame();
+        }
         if std::env::var_os("UBERCONV_DEBUG_ROWS").is_some() {
             let built = ROWS_BUILT.swap(0, std::sync::atomic::Ordering::Relaxed);
             eprintln!(
@@ -2360,50 +2770,19 @@ impl Render for ConverterApp {
                     .child(self.render_drop_zone(has_items, cx))
                     .children(self.render_queue_bar(window, cx))
                     .children(bulk)
-                    .when(!has_items, |d| d.child(self.render_capabilities()))
+                    .when(!has_items, |d| d.child(self.render_capabilities(cx)))
                     .when(has_items, |d| {
                         d.child(self.render_queue(cx)).child(self.render_footer(cx))
                     }),
             )
+            .when_some(self.render_toasts(cx), |d, pile| d.child(pile))
             .when_some(
-                self.notice.as_ref().map(|n| (n.msg.clone(), n.undo)),
-                |d, (msg, undo)| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .bottom(px(84.))
-                            .left_0()
-                            .right_0()
-                            .flex()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .pl(px(14.))
-                                    .pr(px(if undo { 6. } else { 14. }))
-                                    .py(px(6.))
-                                    .rounded_full()
-                                    .bg(th::raised())
-                                    .border_1()
-                                    .border_color(th::line())
-                                    .shadow_md()
-                                    .text_sm()
-                                    .child(SharedString::from(msg))
-                                    .when(undo, |p| {
-                                        p.child(
-                                            text_button(
-                                                "undo",
-                                                "Undo",
-                                                Some("icons/undo.svg"),
-                                                format!("Undo  ({}Z)", mod_key()),
-                                            )
-                                            .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
-                                        )
-                                    }),
-                            ),
-                    )
+                self.theme_wipe
+                    .as_ref()
+                    .filter(|w| w.old_light != th::t().light)
+                    .map(|w| (w.old_light, w.started, w.origin)),
+                |d, (old, started, origin)| {
+                    d.child(motion::wipe_overlay(old, started, origin))
                 },
             )
             .when(self.help_open, |d| d.child(self.render_help(cx)))
