@@ -1,5 +1,4 @@
-//! HEIC/HEIF decoding: libheif when `UBERCONV_LIBHEIF_DIR` was set at build time,
-//! otherwise the Windows Imaging Component (system HEIF codec).
+//! See `docs/adr/0016-heic-decoding.md`.
 
 use std::path::Path;
 

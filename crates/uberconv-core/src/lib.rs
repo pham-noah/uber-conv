@@ -1,10 +1,4 @@
-//! Core of uberconv: formats, the `Converter` trait and the conversion graph.
-//!
-//! Every converter only declares *edges* (`from -> to`, with a cost). The
-//! [`Registry`] finds the cheapest chain of edges between any two formats, so
-//! adding one converter automatically connects its formats to everything that
-//! is already reachable (e.g. YAML -> CSV works through JSON without anyone
-//! writing a YAML -> CSV converter).
+//! See `docs/adr/0001-core-graph.md`.
 
 mod context;
 mod converter;

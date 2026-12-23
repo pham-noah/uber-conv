@@ -624,7 +624,6 @@ impl ConverterApp {
         .detach();
     }
 
-    /// Stop watching and forget the folder.
     pub fn stop_watch(&mut self, cx: &mut Context<Self>) {
         self.watch = None;
         self.watch_pending.clear();
@@ -667,7 +666,6 @@ impl ConverterApp {
         }
     }
 
-    /// A file appeared in the watched folder.
     fn on_watched(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if !watch::wanted(&path) {
             return;
@@ -1384,7 +1382,6 @@ impl ConverterApp {
         .detach();
     }
 
-    /// Forget a per-file "save as" path.
     pub fn clear_out_override(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(ix) = self.index_of(id) {
             self.items[ix].out_override = None;
@@ -1419,7 +1416,6 @@ impl ConverterApp {
         cx.notify();
     }
 
-    /// Open or close a row's full format list.
     pub fn toggle_chips(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(ix) = self.index_of(id) {
             self.items[ix].chips_open = !self.items[ix].chips_open;
@@ -1769,7 +1765,6 @@ impl ConverterApp {
         self.start_subset(&failed, cx);
     }
 
-    /// Start the given items as one batch.
     fn start_subset(&mut self, wanted: &[u64], cx: &mut Context<Self>) {
         if self.busy || wanted.is_empty() {
             return;
@@ -2035,7 +2030,6 @@ impl ConverterApp {
         cx.notify();
     }
 
-    /// Is this row part of the picked span?
     pub fn in_span(&self, id: u64) -> bool {
         !self.multi.is_empty() && self.multi.contains(&id)
     }
@@ -2046,7 +2040,6 @@ impl ConverterApp {
         (!self.multi.is_empty()).then(|| self.multi.clone())
     }
 
-    /// Delete the row the keyboard is on.
     pub fn remove_picked(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<u64> = match self.bulk_ids() {
             Some(ids) => ids,
@@ -2185,7 +2178,6 @@ impl ConverterApp {
         .detach();
     }
 
-    /// Open the folder the last batch wrote into.
     pub fn open_output_folder(&mut self, cx: &mut Context<Self>) {
         let folder = match &self.settings.output {
             OutputMode::Folder(dir) => Some(dir.clone()),

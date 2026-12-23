@@ -1,7 +1,4 @@
-//! Design tokens. Two palettes (dark/light) behind `t()`, plus brand colours.
-//!
-//! All text colours meet WCAG AA contrast (>= 4.5:1) against the surfaces they
-//! are used on, including the "faint" section labels.
+//! See `docs/adr/0022-theme-tokens.md`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

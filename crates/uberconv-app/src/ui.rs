@@ -299,7 +299,6 @@ pub fn seg_group(buttons: Vec<Stateful<Div>>) -> Div {
         .children(buttons)
 }
 
-/// Small all-caps section label.
 pub fn section_label(text: &'static str) -> Div {
     div()
         .text_size(px(10.5))

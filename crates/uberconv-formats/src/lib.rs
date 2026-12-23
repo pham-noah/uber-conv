@@ -1,12 +1,4 @@
-//! Built-in converters for uberconv.
-//!
-//! * `image`   - PNG, JPEG, GIF, BMP, TIFF, WebP, ICO + SVG, HEIC and RAW input (in-process)
-//! * `data`    - JSON, YAML, TOML, CSV
-//! * `text`    - Markdown, HTML, plain text
-//! * `docx`    - Word <-> Markdown
-//! * `pdf`     - PDF <-> images
-//! * `archive` - ZIP, TAR, TAR.GZ, 7z
-//! * `ffmpeg`  - audio + video (+ video -> GIF, AVIF), via a bundled FFmpeg sidecar binary
+//! See `docs/adr/0005-built-in-converters.md`.
 
 pub mod archive;
 pub mod data;

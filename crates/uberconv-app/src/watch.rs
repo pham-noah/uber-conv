@@ -1,8 +1,4 @@
-//! Watching a folder: new files that land in it join the queue and convert.
-//!
-//! The OS watcher only produces paths; deciding which of them are worth adding
-//! is [`wanted`], kept separate and pure so it can be tested without a filesystem
-//! event ever firing.
+//! See `docs/adr/0018-watch-folder.md`.
 
 use std::path::Path;
 
@@ -44,12 +40,7 @@ pub fn start(dir: &Path) -> notify::Result<Watch> {
     })
 }
 
-/// One spelling for a path, so the same file always compares equal.
-///
-/// Windows treats `C:\\Shots` and `c:/shots` as one folder, but the strings
-/// differ: `Path::join` writes backslashes, while `notify` hands back the folder
-/// exactly as it was watched (often with forward slashes). Lowercase and unify
-/// the separators, or an output is never recognised as one of our own.
+/// See `docs/adr/0019-watch-path-spelling.md`.
 pub fn key(path: &Path) -> String {
     let s = path.to_string_lossy().replace('/', "\\").to_lowercase();
     match s.strip_prefix("\\\\?\\") {

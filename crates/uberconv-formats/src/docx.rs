@@ -1,10 +1,4 @@
-//! Word documents (.docx) <-> Markdown.
-//!
-//! Reading extracts structure, not layout: headings, paragraphs, bold/italic/
-//! strikethrough, inline code, links, bullet and numbered lists (with nesting)
-//! and simple tables. Images, comments, headers/footers and page layout are
-//! dropped. Writing produces a valid .docx package with real heading/list styles.
-//! From Markdown you can reach HTML and plain text through the conversion graph.
+//! See `docs/adr/0008-docx.md`.
 
 use std::{
     collections::HashMap,

@@ -1,9 +1,4 @@
-//! ZIP <-> TAR <-> TAR.GZ <-> 7z, repacked as a stream.
-//!
-//! Entries are copied straight from one archive into the other without
-//! extracting to disk. Files, directories and symlinks are kept, with their
-//! permissions and modification times. Anything that could escape the
-//! extraction directory later (absolute paths, `..`) is rejected up front.
+//! See `docs/adr/0007-archives.md`.
 
 use std::{
     fs::File,

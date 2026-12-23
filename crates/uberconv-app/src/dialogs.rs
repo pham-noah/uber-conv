@@ -1,6 +1,4 @@
-//! Native file dialogs via `rfd`, because GPUI's own `prompt_for_paths` cannot be
-//! given a starting folder. Dialogs block, so each runs on a thread and the caller
-//! awaits a channel.
+//! See `docs/adr/0021-native-dialogs.md`.
 
 use std::path::{Path, PathBuf};
 
@@ -45,7 +43,6 @@ pub fn pick_folder(start: Option<PathBuf>) -> Receiver<Option<PathBuf>> {
     })
 }
 
-/// Ask where to write one combined PDF.
 pub fn save_pdf(start: Option<PathBuf>, suggested: &str) -> Receiver<Option<PathBuf>> {
     let suggested = suggested.to_string();
     off_thread(move || {
