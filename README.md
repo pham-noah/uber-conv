@@ -12,6 +12,7 @@
   <a href="https://github.com/pham-noah/uber-conv/releases/latest"><img alt="release: v0.5.0" src="assets/readme/badge-release.svg"></a>
   <img alt="runs on: Windows · Linux · macOS" src="assets/readme/badge-platform.svg">
   <a href="LICENSE"><img alt="licence: Apache-2.0" src="assets/readme/badge-licence.svg"></a>
+  <a href="https://discord.gg/tz42eZyNtD"><img alt="Discord: join the server" src="assets/readme/badge-discord.svg"></a>
 </p>
 
 <p align="center">
